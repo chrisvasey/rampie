@@ -1,0 +1,233 @@
+/// Rampie: press the shortcut to see what is using your memory and CPU, and stop it.
+namespace rampie
+
+pub const HOTKEY: u32 = 1
+
+@derive(std.Json)
+pub struct Config {
+    pub theme: str = "minimal"
+    /// For example `cmd+opt+m`.
+    pub shortcut: str = "cmd+opt+m"
+    /// Seconds between readings.
+    pub every: f32 = 2.0
+}
+
+/// Reads `cmd+opt+m` as a macOS key code and modifiers.
+pub fn shortcut(s: str) -> Option<(u32, ui.Mods)> {
+    let mods = ui.Mods {}
+    let code: Option<u32> = .None
+    for p in std.text.lower(s).split("+") {
+        match p.trim() {
+            "cmd" => mods.cmd = true
+            "opt" | "alt" => mods.opt = true
+            "ctrl" => mods.ctrl = true
+            "shift" => mods.shift = true
+            other => {
+                let names = "a s d f h g z x c v ? b q w e r y t 1 2 3 4 6 5 = 9 7 - 8 0 ] o u [ i p ? l j ' k ; ? , / n m . ? space `".split(" ")
+                let found = false
+                for i in 0..names.len() { if other != "?" && names[i] == other { code = .Some(i.to_u32()); found = true } }
+                if !found { return .None }
+            }
+        }
+    }
+    // Without a modifier it would swallow an ordinary key everywhere.
+    if !(mods.cmd || mods.opt || mods.ctrl) { return .None }
+    .Some((code?, mods))
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("rampie: $s") }
+
+priv fn read_config(path: str) -> Config needs { std.sys.Fs, std.sys.Stdio } {
+    if !is_there(path) { return Config {} }
+    try { std.json.decode<Config>(std.sys.Fs.read_text(path)?)? } catch { _ => { say("ignoring $path: it isn't valid"); Config {} } }
+}
+
+priv fn write_config(path: str, c: Config) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.sys.write_text(path, "${std.json.format_pretty(std.json.encode(c))?}\n")?
+    } catch { _ => say("couldn't save $path") }
+}
+
+/// Loads every theme folder in `dir`. A folder with the id of one already loaded replaces it.
+priv fn load_skins(dir: str, mut sh: ui.Window, mut skins: Vec<Skin>) needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    if !is_there(dir) { return }
+    let names: Vec<str> = []
+    try { for e in std.sys.Fs.list(dir)? { names.push("${e.name}") } } catch { _ => return }
+    names.sort()
+    for id in names {
+        let file = "$dir/$id/theme.json"
+        if !is_there(file) { continue }
+        let loaded: Option<Theme> = try { .Some(std.json.decode<Theme>(std.sys.Fs.read_text(file)?)?) } catch {
+            std.json.Bad { field, expected, .. } => { say("skipping $file: ${field ?? "it"} should be $expected"); .None }
+            _ => { say("skipping $file: can't read it"); .None }
+        }
+        let .Some(theme) = move loaded else { continue }
+        if theme.problem() is .Some(why) { say("skipping $file: $why"); continue }
+        let sk = Skin { id: id.clone(), theme: move theme }
+        if !sk.theme.art.is_empty() {
+            sk.art = load_art("$dir/$id/${sk.theme.art}", mut sh)
+            if sk.art.is_none() { say("skipping $file: can't load ${sk.theme.art}"); continue }
+        }
+        if !sk.theme.font.is_empty() {
+            let face = (ui.FACE_USER.to_u64() + skins.len()).to_u8()
+            if sh.font(face, "$dir/$id/${sk.theme.font}", 3) { sk.face = face } else { say("$id: can't load ${sk.theme.font}") }
+        }
+        let same: Option<u64> = .None
+        for i in 0..skins.len() { if skins[i].id == id { same = .Some(i) } }
+        if same is .Some(i) { skins[i] = move sk } else { skins.push(move sk) }
+    }
+}
+
+priv fn load_art(path: str, mut sh: ui.Window) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let none = ui.ImageId.none()
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch { _ => return none }
+    let img = try { image.decode(bytes, image.Caps {})? } catch { _ => return none }
+    sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64())
+}
+
+priv fn size_of(a: App) -> (f32, f32) {
+    let t = a.skins[a.skin].theme
+    (std.f32.round(t.width * t.scale), std.f32.round(t.height * t.scale))
+}
+
+priv fn find_skin(skins: Vec<Skin>, id: str) -> u64 {
+    for i in 0..skins.len() { if skins[i].id == id { return i } }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, MacSys, ui.WindowHost } {
+        let args = std.os.args()
+        if args.len() >= 3 && args[0] == "--picture" { return picture(args) }
+        run()
+    }
+}
+
+priv fn themes_dir() -> str needs { MacSys, std.sys.Fs } {
+    // Inside Rampie.app the themes sit in Resources; in the project they are in `themes`.
+    let exe = own_path()
+    let dir = std.path.parent(exe) ?? "."
+    let bundled = std.path.normalize("$dir/../Resources/themes")
+    if is_there(bundled) { bundled } else { std.path.normalize("$dir/../themes") }
+}
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, MacSys, ui.WindowHost } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let config_path = "$home/.config/rampie/config.json"
+    let config = read_config(config_path)
+    let sh = ui.Window.open(560.0, 280.0, "Rampie", ui.tokens.Theme.Dark, .FloatingPanel { start_hidden: true })
+    if !sh.is_open() { say("couldn't open a window"); return 2 }
+    defer sh.close()
+    let _ = sh.set_dock_icon_visible(false)
+    // A floating panel has a solid backing unless glass or frost shows. This much frost can't be
+    // seen, and lets the desktop show around a theme's art.
+    let _ = sh.set_glass(ui.GlassKnobs { frost_opacity: 0.003, ..ui.GlassKnobs.off() })
+    let skins: Vec<Skin> = []
+    load_skins(themes_dir(), mut sh, mut skins)
+    load_skins("$home/.config/rampie/themes", mut sh, mut skins)
+    if skins.is_empty() { say("no themes found"); return 2 }
+    let a = App { skin: find_skin(skins, config.theme), skins: move skins }
+    let (code, mods) = shortcut(config.shortcut) ?? (46, ui.Mods { cmd: true, opt: true })
+    if !sh.register_hotkey(HOTKEY, code, mods) { say("another app is using ${config.shortcut}; set a different \"shortcut\" in $config_path") }
+
+    let reader = Reader.open()
+    let last = reader.read(std.sys.Clock.now())
+    a.snap = snapshot(Reading {}, last)
+    a.refresh()
+    let every = (std.num.clamp(config.every, 0.5, 60.0) * 1.0e9).to_u64()
+    // CPU needs two readings, so take the second one soon.
+    let due = last.at_ns + 500_000_000
+    let (w0, h0) = size_of(a)
+    sh.set_logical_size(w0.to_u32(), h0.to_u32())
+    let w = ui.Scene.open<Msg>(256, w0, h0)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let text = ui.OutlineText {}
+    sh.set_visible(true)
+    loop {
+        let wait: u64 = if !a.visible { 250 } else if a.next is .Some(_) { 16 } else { 60 }
+        let open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+            sh.poll_inputs_with(wait, mut into, mut w, mut a, text, draw) { mut a, move msg, move cmds =>
+                a.on(msg)
+                move cmds
+            }
+        }
+        if !open { return 0 }
+        let now = std.sys.Clock.now()
+        if a.tick(now) { w.invalidate() }
+        let wants = std.mem.replace(mut a.wants, [])
+        for want in wants {
+            w.invalidate()
+            match want {
+                .Quit => return 0
+                .Visible(on) => { sh.set_visible(on); if on { due = now } }
+                .Move { dx, dy } => if sh.panel_origin() is .Some((x, y)) { let _ = sh.set_panel_origin(x + dx, y - dy) }
+                .ThemeChanged => {
+                    let (nw, nh) = size_of(a)
+                    sh.set_logical_size(nw.to_u32(), nh.to_u32())
+                    config.theme = a.skins[a.skin].id.clone()
+                    write_config(config_path, config)
+                }
+                .AskToQuit(ts) => { let _ = ask_to_quit(ts); due = now + 700_000_000 }
+                .ForceQuit(ts) => { let _ = force_quit(ts); due = now + 300_000_000 }
+            }
+        }
+        if !a.visible { continue }
+        if a.kill is .Asked { targets, .. } {
+            a.kill_checked(still_running(targets))
+            if !(a.kill is .Asked { .. }) { due = now; w.invalidate() }
+        }
+        if now >= due {
+            due = now + every
+            if !a.frozen || !(a.kill is .Idle) {
+                let next = reader.read(now)
+                a.snap = snapshot(last, next)
+                last = move next
+                a.refresh()
+                w.invalidate()
+            }
+        }
+        let kind = w.step_host_with(a, mut sh, draw)
+        if !(kind is .Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+    }
+}
+
+/// `--picture THEME OUT.png [ram|cpu] [NAME]` draws one frame with made-up numbers, for checking a
+/// theme without opening a window. NAME selects a slice.
+priv fn picture(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, MacSys, ui.WindowHost } {
+    let sh = ui.Window.open(800.0, 600.0, "Rampie", ui.tokens.Theme.Dark, .Headless {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let skins: Vec<Skin> = []
+    load_skins(themes_dir(), mut sh, mut skins)
+    if skins.is_empty() { return 2 }
+    let a = App { skin: find_skin(skins, args[1]), skins: move skins, snap: sample() }
+    if args.len() > 3 && args[3] == "cpu" { a.metric = .Cpu }
+    if args.len() > 4 { a.selected = .Some(args[4].clone()) }
+    a.refresh()
+    let (pw, ph) = size_of(a)
+    sh.set_logical_size(pw.to_u32(), ph.to_u32())
+    let w = ui.Scene.open<Msg>(256, pw, ph)
+    for _i in 0..3u64 {
+        w.invalidate()
+        let kind = w.step_host_with(a, mut sh, draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+    }
+    if sh.screenshot(args[2]) { 0 } else { 1 }
+}
+
+priv fn made_up(name: str, tenths: u64, cpu: u64, n: u64) -> Group {
+    let ts: Vec<Target> = []
+    for i in 0..n { ts.push(Target { pid: 900000 + i.to_i32(), start: 1, main: i == 0 }) }
+    Group { name: name.clone(), mem: 1073741824 * tenths / 10, cpu, targets: ts }
+}
+
+pub fn sample() -> Snapshot {
+    let gb: u64 = 1073741824
+    let groups: Vec<Group> = [made_up("Google Chrome", 82, 1240, 27), made_up("Xcode", 54, 2100, 4), made_up("Docker", 41, 610, 6),
+        made_up("Slack", 19, 90, 8), made_up("Figma", 16, 340, 5), made_up("Spotify", 9, 60, 7), made_up("node", 6, 420, 3), made_up("Notes", 3, 4, 1)]
+    Snapshot { groups, mem_used: gb * 260 / 10, mem_total: gb * 36, cpu_used: 5200, cpu_total: 12000 }
+}

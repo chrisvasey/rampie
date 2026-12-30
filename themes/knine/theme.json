@@ -1,0 +1,28 @@
+{
+  "name": "K-Nine",
+  "width": 1536, "height": 1024, "scale": 0.44,
+  "art": "shell.png", "font": "VT323.ttf",
+  "pie": {
+    "x": 1158, "y": 404, "r": 180, "pop": 10, "gap": 5, "gap_ink": "#0a0503",
+    "inks": ["#e8560f", "#c2703a", "#f09a24", "#8a4a22", "#d98a4e", "#a8420c", "#6e3a1a"],
+    "other": "#4a2410", "active": "#ffd21f", "size": 40, "ink": "#1c0b02", "active_ink": "#1c0b02", "dark_ink": "#ffc46b"
+  },
+  "list": {
+    "x": 236, "y": 590, "w": 700, "row_h": 49, "rows": 7, "size": 46, "pad": 18, "radius": 8,
+    "ink": "#ffa51f", "active_ink": "#ffd873", "active_bg": "#ffa51f40", "percent_w": 90, "amount_w": 230
+  },
+  "labels": [
+    { "show": "name", "x": 330, "y": 160, "w": 418, "h": 46, "size": 52, "ink": "#2a1200", "align": "left", "upper": true },
+    { "show": "detail", "x": 330, "y": 202, "w": 418, "h": 46, "size": 48, "ink": "#2a1200", "align": "left", "upper": true },
+    { "show": "usage-short", "x": 560, "y": 277, "w": 268, "h": 42, "size": 42, "ink": "#ffb84a", "align": "right" }
+  ],
+  "buttons": [
+    { "act": "kill", "label": "KILL", "x": 799, "y": 152, "w": 102, "h": 102, "radius": 51, "size": 42, "ink": "#2a1200", "off_bg": "#1c0b02a6" },
+    { "act": "ram", "label": "RAM", "x": 138, "y": 358, "w": 86, "h": 86, "radius": 43, "size": 38, "ink": "#ffa51f", "on_ink": "#fff0c2", "on_bg": "#ffa51f59" },
+    { "act": "cpu", "label": "CPU", "x": 260, "y": 391, "w": 84, "h": 84, "radius": 42, "size": 38, "ink": "#ffa51f", "on_ink": "#fff0c2", "on_bg": "#ffa51f59" },
+    { "act": "freeze", "label": "❚❚", "x": 382, "y": 420, "w": 84, "h": 84, "radius": 42, "size": 24, "ink": "#ffa51f", "on_ink": "#fff0c2", "on_bg": "#ffa51f59", "system_font": true },
+    { "act": "next", "label": "▲", "x": 508, "y": 446, "w": 76, "h": 76, "radius": 38, "size": 30, "ink": "#ffa51f", "system_font": true },
+    { "act": "hide", "label": "✕", "x": 629, "y": 458, "w": 68, "h": 68, "radius": 34, "size": 28, "ink": "#ffa51f", "system_font": true }
+  ],
+  "meter": { "kind": "bar", "x": 108, "y": 279, "w": 737, "h": 38, "r": 19, "inks": ["#d97a0c"] }
+}

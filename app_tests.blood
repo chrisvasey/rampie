@@ -1,0 +1,153 @@
+namespace rampie
+
+priv fn test_app() -> App {
+    let t = Theme {
+        name: "T", width: 1000.0, height: 500.0, scale: 0.5,
+        pie: Pie { x: 250.0, y: 250.0, r: 200.0, inner: 120.0, inks: ["#ffffff"], other: "#333333" }
+        list: List { x: 500.0, y: 0.0, w: 400.0, row_h: 50.0, rows: 5 }
+        buttons: [Button { act: "kill", label: "Kill", x: 200.0, y: 220.0, w: 100.0, h: 60.0, hide_off: true }]
+        panel: .None, meter: .None
+    }
+    let a = App { skins: [Skin { id: "t", theme: t }], snap: sample() }
+    a.refresh()
+    a
+}
+
+/// Runs `inputs` through the real drawing and routing code, without a window.
+priv fn drive(mut a: App, inputs: Vec<ui.Input>) {
+    let w = ui.Scene.open<Msg>(256, 500.0, 250.0)
+    let sh = ui.FakeShell {}
+    for x in inputs {
+        w.invalidate()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut a, x, draw) { mut a, move msg, move cmds =>
+            a.on(msg)
+            move cmds
+        }
+    }
+}
+
+test "hovering a slice selects it and clicking Kill asks that app to quit" {
+    let a = test_app()
+    // The ring's middle is 80 points from the centre at (125, 125); up and right is the first slice.
+    drive(mut a, [.Move { x: 181.0, y: 69.0 }])
+    assert a.selected == .Some("Google Chrome")
+    drive(mut a, [.Move { x: 125.0, y: 125.0 }, .Down { x: 125.0, y: 125.0 }, .Up { x: 125.0, y: 125.0 }])
+    assert a.wants.len() == 1
+    assert a.wants[0] is .AskToQuit(ts) && ts.len() == 27
+    assert a.waiting()
+}
+
+test "hovering a row selects the same app" {
+    let a = test_app()
+    drive(mut a, [.Move { x: 300.0, y: 37.0 }])
+    assert a.selected == .Some("Xcode")
+}
+
+test "passing quickly over another slice doesn't change what Kill would stop" {
+    let a = test_app()
+    a.on(.Hover(0))
+    a.on(.Hover(1))
+    let _ = a.tick(DWELL_NS / 2)
+    a.on(.Away)
+    let _ = a.tick(DWELL_NS * 2)
+    assert a.selected == .Some("Google Chrome")
+    a.on(.Hover(1))
+    assert a.tick(DWELL_NS * 4)
+    assert a.selected == .Some("Xcode")
+}
+
+test "a clicked slice stays selected until it is clicked again" {
+    let a = test_app()
+    a.on(.Pick(0))
+    a.on(.Hover(1))
+    let _ = a.tick(DWELL_NS * 2)
+    assert a.selected == .Some("Google Chrome")
+    a.on(.Pick(0))
+    a.on(.Hover(1))
+    let _ = a.tick(DWELL_NS * 4)
+    assert a.selected == .Some("Xcode")
+}
+
+test "force is only offered after an app has ignored a request to quit" {
+    let a = test_app()
+    a.on(.Pick(0))
+    a.on(.Do(.Kill))
+    a.on(.Do(.Kill))
+    assert a.wants.len() == 1
+    a.kill_checked(true)
+    assert a.waiting()
+    let _ = a.tick(GRACE_NS)
+    a.kill_checked(true)
+    assert a.stubborn()
+    a.on(.Do(.Kill))
+    assert a.wants.len() == 2 && a.wants[1] is .ForceQuit(_)
+}
+
+test "force for one app never carries over to another" {
+    let a = test_app()
+    a.on(.Pick(0))
+    a.on(.Do(.Kill))
+    let _ = a.tick(GRACE_NS)
+    a.kill_checked(true)
+    a.on(.Pick(1))
+    assert !a.stubborn()
+    a.on(.Do(.Kill))
+    assert a.wants[1] is .AskToQuit(ts) && ts.len() == 4
+}
+
+test "Other and macOS can't be killed" {
+    let a = test_app()
+    a.on(.Pick(4))
+    assert a.selected == .Some("Other") && a.victim() is .None
+    a.on(.Do(.Kill))
+    a.snap.groups[0].killable = false
+    a.on(.Pick(0))
+    a.on(.Do(.Kill))
+    assert a.wants.is_empty()
+}
+
+test "an app that quits is deselected" {
+    let a = test_app()
+    a.on(.Pick(0))
+    let _ = a.snap.groups.remove(0)?
+    a.refresh()
+    assert a.selected is .None && !a.pinned
+}
+
+test "shortcuts parse, and need a modifier" {
+    assert shortcut("cmd+opt+m") == .Some((46, ui.Mods { cmd: true, opt: true }))
+    assert shortcut("Ctrl+Shift+R") == .Some((15, ui.Mods { ctrl: true, shift: true }))
+    assert shortcut("cmd+space") == .Some((49, ui.Mods { cmd: true }))
+    assert shortcut("m") is .None
+    assert shortcut("shift+m") is .None
+    assert shortcut("cmd+banana") is .None
+}
+
+test "a theme with a mistake says what is wrong" {
+    assert color("#ff8800") is .Some(_)
+    assert color("ff8800") is .None
+    let a = test_app()
+    assert a.skins[0].theme.problem() is .None
+    a.skins[0].theme.pie.other = "blue"
+    assert a.skins[0].theme.problem() is .Some(_)
+}
+
+test "asking and forcing act on real processes, and never on a reused pid" {
+    provide { std.sys.Host, MacSys } {
+        let sh = std.sys.command("/bin/sh")
+        std.sys.arg(mut sh, "-c")
+        std.sys.arg(mut sh, "sleep 30 >/dev/null 2>&1 & echo $!")
+        let pid = std.num.parse_u64(std.sys.Process.run(sh)?.stdout.trim())?.to_i32()
+        let r = Reader.open()
+        let seen: Option<Target> = .None
+        for p in r.read(1).procs { if p.pid == pid { seen = .Some(Target { pid, start: p.start, main: true }) } }
+        let .Some(t) = seen else { assert false; return }
+        assert alive(t)
+        let stale: Vec<Target> = [Target { start: t.start + 1, ..t }]
+        assert !force_quit(stale) && !ask_to_quit(stale) && alive(t)
+        assert ask_to_quit([t])
+        std.sys.Clock.sleep(std.time.millis(300))
+        assert !alive(t)
+    }
+}

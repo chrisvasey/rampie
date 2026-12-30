@@ -1,0 +1,19 @@
+/// `rampie`: a hotkey overlay that shows which apps use your memory and CPU as a pie chart.
+Package {
+    name: "rampie"
+    version: "0.1.0"
+    entry: "rampie.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "proc_listallpids", "proc_pid_rusage", "proc_pidpath", "mach_timebase_info", "mach_host_self",
+            "host_statistics", "host_statistics64", "getpagesize", "getpid", "sysctl",
+            "rampie_ask_to_quit",
+        ]
+        macos: Link { c_sources: ["native/quit.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+    }
+}

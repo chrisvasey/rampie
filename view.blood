@@ -1,0 +1,291 @@
+/// Draws a theme with live content over it. Everything is placed by the theme's own coordinates.
+namespace rampie
+
+priv fn face_for(sk: Skin, bold: bool, system: bool) -> u8 {
+    if sk.face != ui.FACE_REGULAR && !system { sk.face } else if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+}
+
+priv fn font_of(face: u8, size: f32, align: str) -> ui.Font {
+    ui.Font { face, explicit_face: true, size_pt: size, tabular_digits: true
+        align: match align { "left" => .Left, "right" => .Right, _ => .Center } }
+}
+
+/// `s` cut short with an ellipsis so that it is at most `w` wide.
+priv fn fit(mut v: ui.View<Msg>, s: str, font: ui.Font, w: f32) -> str {
+    if v.measure_text(s, font) <= w { return s.clone() }
+    // Widths measured for the first time arrive on the next pass, and there are only a few passes,
+    // so measure every candidate instead of stopping at the first that fits.
+    let best = ""
+    let n = s.len()
+    while n > 1 {
+        n = s.floor_char_boundary(n - 1)
+        let cut = "${s[0..n].trim()}…"
+        if v.measure_text(cut, font) <= w && best.is_empty() { best = cut }
+    }
+    best
+}
+
+/// A fixed box at `(x, y)` in the window.
+priv fn place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v => body(mut v) }
+    }
+}
+
+priv fn words(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, s: str, font: ui.Font, ink: ui.Color) {
+    let text = fit(mut v, s, font, w)
+    place(mut v, key, x, y, w, h) { mut v =>
+        let st = v.style(ui.Style { font, color: .Some(ink), text_trim: .Cap })
+        v.text_box("t", text, .Fixed { pt: w }, .Fixed { pt: h }, st)
+    }
+}
+
+priv fn metric_word(m: Metric) -> str { match m { .Ram => "Memory", .Cpu => "CPU" } }
+
+/// The text for one of a theme's labels.
+pub fn App.words(a: App, show: str) -> str {
+    let short = match a.metric { .Ram => "RAM", .Cpu => "CPU" }
+    if show == "usage" { return usage(a.snap, a.metric, false) }
+    if show == "usage-short" { return usage(a.snap, a.metric, true) }
+    if show == "metric" { return short }
+    let name = metric_word(a.metric)
+    let value = a.snap.used(a.metric)
+    let whole = a.snap.total(a.metric)
+    if a.selected is .Some(s) {
+        name = s.clone()
+        whole = total_of(a.slices)
+        value = 0
+        if a.selected_slice() is .Some(i) { value = a.slices[i].value }
+        else if a.snap.find(s) is .Some(g) { value = match a.metric { .Ram => a.snap.groups[g].mem, .Cpu => a.snap.groups[g].cpu } }
+    }
+    match show {
+        "name" => name
+        "amount" => amount(value, a.metric)
+        "percent" => percent(value, whole)
+        "detail" => "${amount(value, a.metric)}  ${percent(value, whole)}"
+        _ => ""
+    }
+}
+
+priv fn upper_if(on: bool, s: str) -> str { if on { std.text.upper(s) } else { s.clone() } }
+
+priv fn slice_ink(t: Theme, xs: Vec<Slice>, i: u64) -> ui.Color {
+    if xs[i].rest { ink(t.pie.other, "") } else { ink(t.pie.inks[i % t.pie.inks.len()], "") }
+}
+
+priv fn wedge(mut c: ui.canvas.Ctx, cx: f32, cy: f32, inner: f32, outer: f32, a0: f32, a1: f32, color: ui.Color) {
+    let quarter: f32 = 0.25
+    let st = ui.canvas.StrokeStyle { width: outer - inner, ink: color }
+    c.arc(ui.canvas.Pt.new(cx, cy), (inner + outer) * 0.5, (a0 - quarter) * TAU, (a1 - quarter) * TAU, st)
+}
+
+priv fn draw_pie(a: App, mut v: ui.View<Msg>) {
+    let sk = a.skins[a.skin]
+    let t = sk.theme
+    let s = t.scale
+    let outer = t.pie.r * s
+    let inner = t.pie.inner * s
+    let pop = t.pie.pop * s
+    let half = outer + pop + 1.0
+    let sel = a.selected_slice()
+    place(mut v, "pie", t.pie.x * s - half, t.pie.y * s - half, half * 2.0, half * 2.0) { mut v =>
+        v.canvas("ring", ui.Size { w: half * 2.0, h: half * 2.0 }) { mut c, _ =>
+            for i in 0..a.slices.len() {
+                if sel is .Some(k) && k == i { continue }
+                let (from, to) = a.spans[i]
+                wedge(mut c, half, half, inner, outer, from, to, slice_ink(t, a.slices, i))
+            }
+            let line = ui.canvas.StrokeStyle { width: t.pie.gap * s, ink: ink(t.pie.gap_ink, "") }
+            if a.slices.len() > 1 {
+                for i in 0..a.spans.len() {
+                    let (x, y) = direction(a.spans[i].0)
+                    c.line(ui.canvas.Pt.new(half + x * inner, half + y * inner), ui.canvas.Pt.new(half + x * (outer + 1.0), half + y * (outer + 1.0)), line)
+                }
+            }
+            if sel is .Some(k) {
+                let (from, to) = a.spans[k]
+                let (x, y) = direction((from + to) * 0.5)
+                let color = if t.pie.active.is_empty() { slice_ink(t, a.slices, k) } else { ink(t.pie.active, "") }
+                let push = if a.slices.len() > 1 { pop } else { 0.0 }
+                // Trim both ends by the gap, so the selected slice stays clear of its neighbours.
+                let trim = t.pie.gap * s * 0.5 / ((inner + outer) * 0.5 * TAU)
+                if to - from > trim * 3.0 { from += trim; to -= trim }
+                wedge(mut c, half + x * push, half + y * push, inner, outer, from, to, color)
+            }
+        }
+        v.on_input { move e => match e.kind {
+            .Move => match hit(a.spans, inner, outer + pop, e.x - half, e.y - half) { .Some(i) => .Send(.Hover(i)), .None => .Send(.Away) }
+            .Leave => .Send(.Away)
+            .Down { button: .Left, .. } => match hit(a.spans, inner, outer + pop, e.x - half, e.y - half) { .Some(i) => .Send(.Pick(i)), .None => .Pass }
+            _ => .Pass
+        } }
+        // Percentages, only on slices with room for one.
+        let whole = total_of(a.slices)
+        let font = font_of(face_for(sk, true, false), t.pie.size * s, "center")
+        let h = t.pie.size * s * 0.8
+        for i in 0..a.slices.len() {
+            let text = percent(a.slices[i].value, whole)
+            let w = v.measure_text(text, font)
+            let .Some((x, y)) = label_spot(a.spans[i], inner, outer, w, h, 2.0) else { continue }
+            let on = if sel is .Some(k) { k == i } else { false }
+            let (ux, uy) = direction((a.spans[i].0 + a.spans[i].1) * 0.5)
+            let push = if on && a.slices.len() > 1 { pop } else { 0.0 }
+            let fill = if on && !t.pie.active.is_empty() { ink(t.pie.active, "") } else { slice_ink(t, a.slices, i) }
+            let dark = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b < 0.14
+            let color = if on { ink(t.pie.active_ink, t.pie.ink) } else if dark { ink(t.pie.dark_ink, t.pie.ink) } else { ink(t.pie.ink, "") }
+            words(mut v, "pct$i", half + x + ux * push - w * 0.5 - 8.0, half + y + uy * push - h * 0.5, w + 16.0, h, text, font, color)
+        }
+    }
+}
+
+priv fn short_amount(s: str) -> str { s.replace(" GB", "G").replace(" MB", "M").replace(" cores", "C") }
+
+priv fn draw_list(a: App, mut v: ui.View<Msg>) {
+    let sk = a.skins[a.skin]
+    let t = sk.theme
+    let l = t.list
+    let s = t.scale
+    let whole = total_of(a.slices)
+    let sel = a.selected_slice()
+    let w = l.w * s
+    let h = l.row_h * s
+    let pad = l.pad * s
+    let face = face_for(sk, false, false)
+    for i in 0..a.slices.len() {
+        let on = if sel is .Some(k) { k == i } else { false }
+        let color = if on { ink(l.active_ink, l.ink) } else { ink(l.ink, "") }
+        place(mut v, "row$i", l.x * s, l.y * s + h * i.to_f32(), w, h) { mut v =>
+            let bg = if on && !l.active_bg.is_empty() { ink(l.active_bg, "") } else { ui.Color.clear() }
+            let st = v.style(ui.Style { bg: .Some(bg), radius: l.radius * s })
+            v.rect("bg", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st })
+            v.on_input { move e => match e.kind {
+                .Move => .Send(.Hover(i))
+                .Leave => .Send(.Away)
+                .Down { button: .Left, .. } => .Send(.Pick(i))
+                _ => .Pass
+            } }
+            let x = pad
+            if l.dots {
+                let d = l.size * s * 0.75
+                let dot = if on && !t.pie.active.is_empty() { ink(t.pie.active, "") } else { slice_ink(t, a.slices, i) }
+                place(mut v, "dot", x, (h - d) * 0.5, d, d) { mut v =>
+                    let ds = v.style(ui.Style { bg: .Some(dot), radius: d * 0.5 })
+                    v.rect("d", ui.Box { w: .Fixed { pt: d }, h: .Fixed { pt: d }, style: ds })
+                }
+                x += d + pad * 0.7
+            }
+            let pw = l.percent_w * s
+            let aw = l.amount_w * s
+            let left = font_of(face, l.size * s, "left")
+            let right = font_of(face, l.size * s, "right")
+            let value = amount(a.slices[i].value, a.metric)
+            if l.short { value = short_amount(value) }
+            words(mut v, "name", x, 0.0, w - x - pw - aw - pad * 1.5, h, upper_if(l.upper, a.slices[i].name), left, color)
+            words(mut v, "pct", w - pad - aw - pw, 0.0, pw, h, percent(a.slices[i].value, whole), right, color.scale_alpha(if on { 1.0 } else { 0.75 }))
+            words(mut v, "amt", w - pad - aw, 0.0, aw, h, value, right, color)
+        }
+    }
+}
+
+priv fn draw_meter(a: App, mut v: ui.View<Msg>) {
+    let t = a.skins[a.skin].theme
+    let .Some(m) = t.meter else { return }
+    let s = t.scale
+    let total = a.snap.total(a.metric)
+    let full: f32 = if total == 0 { 0.0 } else { ui.clamp01((a.snap.used(a.metric).to_f64() / total.to_f64()).to_f32()) }
+    if m.kind == "arc" {
+        let half = (m.r + m.size) * s
+        let lit = (full * m.lights.to_f32() + 0.5).to_u64()
+        place(mut v, "meter", m.x * s - half, m.y * s - half, half * 2.0, half * 2.0) { mut v =>
+            v.canvas("lights", ui.Size { w: half * 2.0, h: half * 2.0 }) { mut c, _ =>
+                for i in 0..m.lights {
+                    let (x, y) = direction(m.from + (m.to - m.from) * i.to_f32() / (m.lights - 1).to_f32())
+                    let color = if i < lit { ink(m.inks[i * m.inks.len() / m.lights], "") } else { ink(m.off, "") }
+                    let d = m.size * s
+                    // A ring as thick as it is wide is a filled dot.
+                    wedge(mut c, half + x * m.r * s, half + y * m.r * s, 0.0, d * 0.5, 0.0, 1.0, color)
+                }
+            }
+        }
+    } else {
+        let w = std.num.max(m.w * s * full, m.h * s)
+        place(mut v, "meter", m.x * s, m.y * s, w, m.h * s) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(ink(m.inks[0], "")), radius: m.r * s })
+            v.rect("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: m.h * s }, style: st })
+        }
+    }
+}
+
+priv fn draw_button(a: App, b: Button, i: u64, mut v: ui.View<Msg>) {
+    let .Some(act) = act_named(b.act) else { return }
+    let sk = a.skins[a.skin]
+    let s = sk.theme.scale
+    let w = b.w * s
+    let h = b.h * s
+    let off = act is .Kill && a.victim() is .None
+    if off && b.hide_off { return }
+    let on = match act { .Ram => a.metric is .Ram, .Cpu => a.metric is .Cpu, .Freeze => a.frozen, _ => false }
+    let label = b.label.clone()
+    if act is .Kill {
+        let caps = b.label == std.text.upper(b.label)
+        if a.stubborn() { label = if caps { "FORCE" } else { "Force kill" } }
+        if a.waiting() { label = if caps { "WAIT" } else { "Quitting…" } }
+    }
+    let color = if on { ink(b.on_ink, b.ink) } else { ink(b.ink, "") }
+    let bg = if off { ink(b.off_bg, "#00000000") } else if on { ink(b.on_bg, if b.bg.is_empty() { "#00000000" } else { b.bg }) } else { ink(b.bg, "#00000000") }
+    place(mut v, "btn$i", b.x * s, b.y * s, w, h) { mut v =>
+        let size = b.size * s
+        let face = face_for(sk, true, b.system_font)
+        let wide = v.measure_text(label, font_of(face, size, "center"))
+        if wide > w * 0.9 { size = std.num.max(6.0, size * w * 0.9 / wide) }
+        let st = v.style(ui.Style {
+            bg: .Some(bg), radius: b.radius * s, pad: ui.Insets.zero(), text_trim: .Cap,
+            hover_bg: .Some(if off { bg } else { ui.Color.over_srgb(bg, ui.Color.srgb(255, 255, 255, 1.0), 0.14) }),
+            color: .Some(if off { color.scale_alpha(0.35) } else { color }), font: font_of(face, size, "center"),
+        })
+        v.button_box("b", label, .Fixed { pt: w }, .Fixed { pt: h }, st, .Do(act))
+    }
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let sk = a.skins[a.skin]
+    let t = sk.theme
+    let s = t.scale
+    let w = t.width * s
+    let h = t.height * s
+    v.stack("root", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        v.key(.Hotkey { id: HOTKEY }, ui.Mods {}, .Toggle)
+        v.key(.Escape, ui.Mods {}, .Do(.Hide))
+        v.key(.Char { ch: 113 }, ui.Mods { cmd: true }, .Do(.Quit))
+        let bg = ui.Style {}
+        if t.panel is .Some(p) {
+            bg = ui.Style { bg: .Some(ink(p.bg, "")), radius: p.radius * s, border: .Some(ink(p.border, "#00000000")), border_w: if p.border.is_empty() { 0.0 } else { 1.0 } }
+        }
+        let st = v.style(bg)
+        if sk.art.is_none() {
+            v.rect("back", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st })
+        } else {
+            v.image("back", ui.Size { w, h }, sk.art)
+        }
+        v.on_drag { e => match e.kind {
+            .Start => .Some(.Unpin)
+            .Move => .Some(.Drag { dx: e.dx, dy: e.dy })
+            _ => .None
+        } }
+        draw_meter(a, mut v)
+        draw_list(a, mut v)
+        draw_pie(a, mut v)
+        for i in 0..t.labels.len() {
+            let l = t.labels[i]
+            let font = font_of(face_for(sk, l.bold, false), l.size * s, l.align)
+            let text = if l.show == "line" {
+                // Shorten the name, never the number.
+                let value = a.words("amount")
+                let room = l.w * s - v.measure_text(" $value", font)
+                "${fit(mut v, upper_if(l.upper, a.words("name")), font, room)} ${upper_if(l.upper, value)}"
+            } else { upper_if(l.upper, a.words(l.show)) }
+            words(mut v, "label$i", l.x * s, l.y * s, l.w * s, l.h * s, text, font, ink(l.ink, ""))
+        }
+        for i in 0..t.buttons.len() { draw_button(a, t.buttons[i], i, mut v) }
+    }
+}

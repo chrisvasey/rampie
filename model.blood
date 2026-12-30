@@ -1,0 +1,197 @@
+/// What the overlay shows, worked out from raw process readings. Pure: no system calls.
+namespace rampie
+
+@derive(Copy, Eq, Show)
+pub enum Metric { Ram, Cpu }
+
+/// One process as macOS reports it. `start` tells a process from a later one with the same pid.
+pub struct ProcReading {
+    pub pid: i32
+    pub start: u64
+    pub cpu_ns: u64
+    pub mem: u64
+    pub path: str
+}
+
+/// Everything read at one moment.
+pub struct Reading {
+    pub at_ns: u64 = 0
+    pub procs: Vec<ProcReading> = []
+    pub mem_used: u64 = 0
+    pub mem_total: u64 = 0
+    /// Processor time since boot, in ticks: busy, and busy plus idle.
+    pub busy_ticks: u64 = 0
+    pub all_ticks: u64 = 0
+    pub cores: u64 = 1
+    pub own_pid: i32 = 0
+}
+
+/// A process that Kill would act on. `main` is the app itself rather than one of its helpers.
+@derive(Copy, Eq, Show)
+pub struct Target { pub pid: i32, pub start: u64, pub main: bool }
+
+/// All the processes of one app.
+pub struct Group {
+    pub name: str
+    pub mem: u64 = 0
+    /// Thousandths of one core.
+    pub cpu: u64 = 0
+    pub killable: bool = true
+    pub targets: Vec<Target> = []
+}
+
+/// One slice and its row in the list.
+pub struct Slice {
+    pub name: str
+    pub value: u64
+    pub count: u64 = 0
+    pub killable: bool = false
+    pub rest: bool = false
+}
+
+pub struct Snapshot {
+    pub groups: Vec<Group> = []
+    pub mem_used: u64 = 0
+    pub mem_total: u64 = 0
+    /// Thousandths of one core, over the whole machine.
+    pub cpu_used: u64 = 0
+    pub cpu_total: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct Ident { pub name: str, pub main: bool, pub system: bool }
+
+priv fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+/// Names the app a program belongs to: helpers inside `Foo.app` count as `Foo`, and the parts of
+/// macOS itself are gathered under one name that can't be killed.
+pub fn identify(path: str) -> Ident {
+    let apple_app = path.contains("/System/Applications/")
+    let system = !apple_app && (path.is_empty() || path.starts_with("/System/") || path.starts_with("/usr/libexec/")
+        || path.starts_with("/usr/sbin/") || path.starts_with("/sbin/") || path.starts_with("/Library/Apple/"))
+    if system { return Ident { name: "macOS", main: false, system: true } }
+    let parts: Vec<str> = path.split("/")
+    for i in 0..parts.len() {
+        if parts[i].ends_with(".app") && parts[i].len() > 4 {
+            let name: str = parts[i][0..parts[i].len() - 4].clone()
+            let main = i + 3 < parts.len() && i + 4 == parts.len() && parts[i + 1] == "Contents" && parts[i + 2] == "MacOS"
+            return Ident { name, main, system: false }
+        }
+    }
+    // Tools often install as `claude/versions/2.1.0`: skip back past the version number.
+    let k = parts.len()
+    while k > 0 {
+        k -= 1
+        let p = parts[k]
+        if p.is_empty() || is_digit(p.byte(0)) || p == "versions" || p == "bin" { continue }
+        return Ident { name: p.clone(), main: true, system: false }
+    }
+    Ident { name: "Unknown", main: true, system: false }
+}
+
+/// Groups `now` by app. CPU is the time used since `before`, so the first reading has none.
+pub fn snapshot(before: Reading, now: Reading) -> Snapshot {
+    let old: Map<i32, (u64, u64)> = Map.new()
+    for p in before.procs { old.insert(p.pid, (p.start, p.cpu_ns)) }
+    let span = if before.at_ns > 0 && now.at_ns > before.at_ns { now.at_ns - before.at_ns } else { 0 }
+    let at: Map<str, u64> = Map.new()
+    let groups: Vec<Group> = []
+    for p in now.procs {
+        let id = identify(p.path)
+        let ix: u64 = match at.lookup(id.name) {
+            .Some(i) => i
+            .None => {
+                groups.push(Group { name: id.name.clone(), killable: !id.system })
+                at.insert(id.name.clone(), groups.len() - 1)
+                groups.len() - 1
+            }
+        }
+        let used: u64 = match old.lookup(p.pid) {
+            .Some((start, ns)) => if start == p.start && p.cpu_ns > ns { p.cpu_ns - ns } else { 0 }
+            .None => 0
+        }
+        groups[ix].mem += p.mem
+        if span > 0 { groups[ix].cpu += used * 1000 / span }
+        if p.pid == now.own_pid { groups[ix].killable = false }
+        groups[ix].targets.push(Target { pid: p.pid, start: p.start, main: id.main })
+    }
+    let cpu_total = now.cores * 1000
+    let ticks = if now.all_ticks > before.all_ticks { now.all_ticks - before.all_ticks } else { 0 }
+    let busy = if now.busy_ticks > before.busy_ticks { now.busy_ticks - before.busy_ticks } else { 0 }
+    Snapshot {
+        groups, mem_used: now.mem_used, mem_total: now.mem_total,
+        cpu_used: if span > 0 && ticks > 0 { cpu_total * busy / ticks } else { 0 }, cpu_total,
+    }
+}
+
+pub fn Snapshot.used(s: Snapshot, m: Metric) -> u64 { match m { .Ram => s.mem_used, .Cpu => s.cpu_used } }
+pub fn Snapshot.total(s: Snapshot, m: Metric) -> u64 { match m { .Ram => s.mem_total, .Cpu => s.cpu_total } }
+
+pub fn Snapshot.find(s: Snapshot, name: str) -> Option<u64> {
+    for i in 0..s.groups.len() { if s.groups[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The biggest groups, largest first, then "Other" for everything else. "Other" includes use that
+/// macOS reports for the machine but not for any process we may read.
+pub fn slices(s: Snapshot, m: Metric, rows: u64) -> Vec<Slice> {
+    let all: Vec<Slice> = []
+    let sum: u64 = 0
+    for g in s.groups {
+        let value = match m { .Ram => g.mem, .Cpu => g.cpu }
+        sum += value
+        if value > 0 { all.push(Slice { name: g.name.clone(), value, count: g.targets.len(), killable: g.killable }) }
+    }
+    all.sort_by { a, b => if a.value > b.value { .Less } else if a.value < b.value { .Greater } else { a.name.cmp(b.name) } }
+    let keep = if rows > 1 { rows - 1 } else { 0 }
+    let out: Vec<Slice> = []
+    let shown: u64 = 0
+    for x in all {
+        if out.len() >= keep { break }
+        shown += x.value
+        out.push(Slice { name: x.name.clone(), value: x.value, count: x.count, killable: x.killable })
+    }
+    let whole = std.num.max(sum, s.used(m))
+    if whole > shown { out.push(Slice { name: "Other", value: whole - shown, rest: true }) }
+    out
+}
+
+pub fn total_of(xs: Vec<Slice>) -> u64 {
+    let t: u64 = 0
+    for x in xs { t += x.value }
+    t
+}
+
+/// `value` as a share of `whole`: `32%`, or `<1%` for a sliver.
+pub fn percent(value: u64, whole: u64) -> str {
+    if whole == 0 || value == 0 { return "0%" }
+    let p = (value.to_f64() * 100.0 / whole.to_f64() + 0.5).to_u64()
+    if p == 0 { "<1%" } else { "$p%" }
+}
+
+priv const GB: f64 = 1073741824.0
+
+pub fn amount(value: u64, m: Metric) -> str {
+    match m {
+        .Ram => {
+            let gb = value.to_f64() / GB
+            if gb >= 0.95 { "${std.text.fmt_f64_fixed(gb, 1)} GB" } else { "${std.text.fmt_f64_fixed(gb * 1024.0, 0)} MB" }
+        }
+        .Cpu => {
+            let cores = value.to_f64() / 1000.0
+            "${std.text.fmt_f64_fixed(cores, if cores < 0.95 { 2 } else { 1 })} cores"
+        }
+    }
+}
+
+/// `26 of 36 GB used`, or the short `26/36 GB`.
+pub fn usage(s: Snapshot, m: Metric, short: bool) -> str {
+    match m {
+        .Ram => {
+            let used = std.text.fmt_f64_fixed(s.mem_used.to_f64() / GB, 0)
+            let total = std.text.fmt_f64_fixed(s.mem_total.to_f64() / GB, 0)
+            if short { "$used/$total GB" } else { "$used of $total GB used" }
+        }
+        .Cpu => if short { "${percent(s.cpu_used, s.cpu_total)} BUSY" } else { "${percent(s.cpu_used, s.cpu_total)} of ${s.cpu_total / 1000} cores used" }
+    }
+}

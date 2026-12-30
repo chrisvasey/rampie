@@ -1,0 +1,154 @@
+/// Reads processes and machine totals from macOS, and asks processes to stop.
+namespace rampie
+
+@derive(Copy)
+@repr(C)
+priv struct Timebase { numer: u32, denom: u32 }
+/// `struct rusage_info_v0`: 96 bytes.
+@derive(Copy)
+@repr(C)
+priv struct UsageBuf { b: [u64; 12] }
+@derive(Copy)
+@repr(C)
+priv struct StatBuf { w: [u32; 64] }
+@derive(Copy)
+@repr(C)
+priv struct WordBuf { w: [u64; 2] }
+
+pub shareable extern service MacSys {
+    priv fn list_pids(@ptr mut pids: [i32], bytes: i32) -> i32 = "proc_listallpids"
+    priv fn pid_usage(pid: i32, flavor: i32, mut out: UsageBuf) -> i32 = "proc_pid_rusage"
+    priv fn pid_path(pid: i32, @ptr mut buf: [u8], size: u32) -> i32 = "proc_pidpath"
+    priv fn timebase(mut info: Timebase) -> i32 = "mach_timebase_info"
+    priv fn host_self() -> u32 = "mach_host_self"
+    priv fn host_stats(host: u32, flavor: i32, mut out: StatBuf, mut count: u32) -> i32 = "host_statistics"
+    priv fn host_stats64(host: u32, flavor: i32, mut out: StatBuf, mut count: u32) -> i32 = "host_statistics64"
+    priv fn page_size() -> i32 = "getpagesize"
+    priv fn own_pid() -> i32 = "getpid"
+    priv fn sysctl(mut mib: [i32], mut out: WordBuf, mut len: u64, newp: u64, newlen: u64) -> i32 = "sysctl"
+    priv fn ask_to_quit(pid: i32) -> i32 = "rampie_ask_to_quit"
+}
+
+/// Facts that don't change while the overlay runs, and the paths already looked up.
+pub struct Reader {
+    priv host: u32
+    priv page: u64
+    priv numer: u64
+    priv denom: u64
+    priv mem_total: u64
+    priv cores: u64
+    priv own_pid: i32
+    priv paths: Map<i32, (u64, str)> = Map.new()
+}
+
+priv fn hw(what: i32) -> u64 needs { MacSys } {
+    let mib: [i32; 2] = [6, what]
+    let out = WordBuf { w: [0, 0] }
+    let len: u64 = 8
+    if MacSys.sysctl(mut mib, mut out, mut len, 0, 0) != 0 { return 0 }
+    out.w[0]
+}
+
+pub fn Reader.open() -> Reader needs { MacSys } {
+    let tb = Timebase { numer: 1, denom: 1 }
+    let _ = MacSys.timebase(mut tb)
+    let cores = hw(3)
+    Reader {
+        host: MacSys.host_self(), page: MacSys.page_size().to_u64(),
+        numer: tb.numer.to_u64(), denom: std.num.max(tb.denom.to_u64(), 1),
+        mem_total: hw(24), cores: std.num.max(cores, 1), own_pid: MacSys.own_pid(),
+    }
+}
+
+priv fn usage_of(pid: i32) -> Option<UsageBuf> needs { MacSys } {
+    let u = UsageBuf { b: [0; 12] }
+    if pid > 0 && MacSys.pid_usage(pid, 0, mut u) == 0 { .Some(u) } else { .None }
+}
+
+pub fn path_of(pid: i32) -> str needs { MacSys } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let n = MacSys.pid_path(pid, mut buf, 4096)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+pub fn own_path() -> str needs { MacSys } { path_of(MacSys.own_pid()) }
+
+/// Reads every process this user may inspect. macOS hides the memory of other users' processes,
+/// so those are only in the machine totals.
+pub fn Reader.read(mut r: Reader, at_ns: u64) -> Reading needs { MacSys } {
+    let pids: Vec<i32> = Vec.filled(16384, 0)
+    let n = MacSys.list_pids(mut pids, 65536)
+    let count = if n > 0 { std.num.min(n.to_u64(), 16384) } else { 0 }
+    let procs: Vec<ProcReading> = []
+    let fresh: Map<i32, (u64, str)> = Map.new()
+    for i in 0..count {
+        let pid = pids[i]
+        let .Some(u) = usage_of(pid) else { continue }
+        // Words: 2 user time, 3 system time, 9 memory footprint, 10 start time.
+        let start = u.b[10]
+        let path: str = match r.paths.lookup(pid) {
+            .Some((s, p)) => if s == start { p } else { path_of(pid) }
+            .None => path_of(pid)
+        }
+        fresh.insert(pid, (start, path.clone()))
+        let ticks = u.b[2] + u.b[3]
+        procs.push(ProcReading { pid, start, cpu_ns: ticks / r.denom * r.numer + ticks % r.denom * r.numer / r.denom, mem: u.b[9], path })
+    }
+    r.paths = move fresh
+    let vm = StatBuf { w: [0; 64] }
+    let vm_n: u32 = 38
+    let mem_used: u64 = 0
+    if MacSys.host_stats64(r.host, 4, mut vm, mut vm_n) == 0 {
+        // Activity Monitor's "Memory Used": app memory (internal less purgeable), wired and compressed.
+        let internal = vm.w[35].to_u64()
+        let purgeable = vm.w[22].to_u64()
+        let app = if internal > purgeable { internal - purgeable } else { 0 }
+        mem_used = (app + vm.w[3].to_u64() + vm.w[32].to_u64()) * r.page
+    }
+    let cpu = StatBuf { w: [0; 64] }
+    let cpu_n: u32 = 4
+    let _ = MacSys.host_stats(r.host, 3, mut cpu, mut cpu_n)
+    let busy = cpu.w[0].to_u64() + cpu.w[1].to_u64() + cpu.w[3].to_u64()
+    Reading {
+        at_ns, procs, mem_used, mem_total: r.mem_total, busy_ticks: busy,
+        all_ticks: busy + cpu.w[2].to_u64(), cores: r.cores, own_pid: r.own_pid,
+    }
+}
+
+/// Whether `t` is still the process it was, and not a later one with the same pid.
+pub fn alive(t: Target) -> bool needs { MacSys } {
+    match usage_of(t.pid) { .Some(u) => u.b[10] == t.start, .None => false }
+}
+
+/// Whether the app itself is still running, ignoring helpers that take a moment to follow it.
+pub fn still_running(ts: Vec<Target>) -> bool needs { MacSys } {
+    let any_main = false
+    for t in ts { if t.main { any_main = true } }
+    for t in ts { if (t.main || !any_main) && alive(t) { return true } }
+    false
+}
+
+priv fn send(t: Target, sig: i32) -> bool needs { MacSys, std.sys.Process } {
+    if t.pid <= 1 || !alive(t) { return false }
+    try { std.sys.Process.kill(t.pid.to_u64(), sig)?; true } catch { std.os.Errno { .. } => false }
+}
+
+/// Asks an app to quit so it can save first; its helpers follow it. Anything that isn't an app
+/// gets SIGTERM. Returns whether anything was asked.
+pub fn ask_to_quit(ts: Vec<Target>) -> bool needs { MacSys, std.sys.Process } {
+    let any_main = false
+    for t in ts { if t.main { any_main = true } }
+    let asked = false
+    for t in ts {
+        if any_main && !t.main || !alive(t) { continue }
+        if MacSys.ask_to_quit(t.pid) == 1 || send(t, 15) { asked = true }
+    }
+    asked
+}
+
+pub fn force_quit(ts: Vec<Target>) -> bool needs { MacSys, std.sys.Process } {
+    let sent = false
+    for t in ts { if send(t, 9) { sent = true } }
+    sent
+}

@@ -1,0 +1,85 @@
+namespace rampie
+
+priv fn proc(pid: i32, path: str, mem: u64, cpu_ns: u64) -> ProcReading {
+    ProcReading { pid, start: 1, cpu_ns, mem, path: path.clone() }
+}
+
+priv const CHROME: str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+priv const HELPER: str = "/Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Chrome Helper.app/Contents/MacOS/Chrome Helper"
+
+test "helpers belong to the outermost app" {
+    assert identify(CHROME) == Ident { name: "Google Chrome", main: true, system: false }
+    assert identify(HELPER) == Ident { name: "Google Chrome", main: false, system: false }
+}
+
+test "parts of macOS are protected but Apple's apps are not" {
+    assert identify("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder").system
+    assert identify("/usr/libexec/trustd").system
+    assert identify("").system
+    let safari = identify("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari")
+    assert safari == Ident { name: "Safari", main: true, system: false }
+}
+
+test "command line tools use their own name, not a version number" {
+    assert identify("/opt/homebrew/bin/node").name == "node"
+    assert identify("/Users/a/.local/share/claude/versions/2.1.0").name == "claude"
+}
+
+test "groups add up and CPU is the change between readings" {
+    let before = Reading { at_ns: 1_000_000_000, procs: [proc(1, CHROME, 10, 0), proc(2, HELPER, 20, 500_000_000)], all_ticks: 100, busy_ticks: 10, cores: 4 }
+    let now = Reading { at_ns: 2_000_000_000, procs: [proc(1, CHROME, 100, 250_000_000), proc(2, HELPER, 200, 1_000_000_000)], mem_used: 1000, mem_total: 4000, all_ticks: 200, busy_ticks: 35, cores: 4 }
+    let s = snapshot(before, now)
+    assert s.groups.len() == 1
+    assert s.groups[0].mem == 300
+    assert s.groups[0].cpu == 750
+    assert s.cpu_used == 1000
+    let xs = slices(s, .Ram, 6)
+    assert xs.len() == 2 && xs[1].rest && xs[1].value == 700
+    assert !xs[1].killable
+}
+
+test "a reused pid does not inherit CPU time" {
+    let before = Reading { at_ns: 1, procs: [ProcReading { pid: 1, start: 1, cpu_ns: 5, mem: 1, path: CHROME }] }
+    let now = Reading { at_ns: 1_001, procs: [ProcReading { pid: 1, start: 2, cpu_ns: 900, mem: 1, path: CHROME }] }
+    assert snapshot(before, now).groups[0].cpu == 0
+}
+
+test "rampie can't kill itself" {
+    let now = Reading { at_ns: 1, procs: [proc(9, "/Applications/Rampie.app/Contents/MacOS/rampie", 5, 0)], own_pid: 9 }
+    assert !snapshot(Reading {}, now).groups[0].killable
+}
+
+test "only the biggest get a slice" {
+    let ps: Vec<ProcReading> = []
+    for i in 0..10u64 { ps.push(proc(i.to_i32(), "/opt/tool$i/run$i", (i + 1) * 100, 0)) }
+    let xs = slices(snapshot(Reading {}, Reading { procs: ps }), .Ram, 4)
+    assert xs.len() == 4
+    assert xs[0].value == 1000 && xs[2].value == 800
+    assert xs[3].rest && total_of(xs) == 5500
+}
+
+test "numbers read naturally" {
+    assert percent(82, 260) == "32%"
+    assert percent(1, 1000) == "<1%"
+    assert percent(0, 0) == "0%"
+    assert amount(8804682957, .Ram) == "8.2 GB"
+    assert amount(524288000, .Ram) == "500 MB"
+    assert amount(1240, .Cpu) == "1.2 cores"
+    assert amount(50, .Cpu) == "0.05 cores"
+}
+
+test "the pointer finds the right slice" {
+    let sp: Vec<(f32, f32)> = [(0.0, 0.25), (0.25, 0.75), (0.75, 1.0)]
+    assert hit(sp, 50.0, 100.0, 50.0, -50.0) == .Some(0)
+    assert hit(sp, 50.0, 100.0, 0.0, 70.0) == .Some(1)
+    assert hit(sp, 50.0, 100.0, -50.0, -50.0) == .Some(2)
+    assert hit(sp, 50.0, 100.0, 5.0, 5.0) is .None
+    assert hit(sp, 50.0, 100.0, 90.0, 90.0) is .None
+}
+
+test "a percentage shows only when it fits" {
+    assert label_spot((0.0, 0.3), 60.0, 100.0, 26.0, 12.0, 3.0) is .Some(_)
+    assert label_spot((0.0, 0.03), 60.0, 100.0, 26.0, 12.0, 3.0) is .None
+    assert label_spot((0.0, 0.3), 85.0, 100.0, 26.0, 12.0, 3.0) is .None
+    assert label_spot((0.0, 1.0), 0.0, 100.0, 26.0, 12.0, 3.0) is .Some(_)
+}

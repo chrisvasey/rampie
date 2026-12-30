@@ -1,0 +1,82 @@
+/// Pie geometry: which slice is under the pointer, and whether a label fits inside one.
+/// Angles run clockwise from 12 o'clock, in turns (0 to 1).
+namespace rampie
+
+pub const TAU: f32 = 6.2831855
+
+/// Where each slice starts and ends, in turns.
+pub fn spans(xs: Vec<Slice>) -> Vec<(f32, f32)> {
+    let whole = total_of(xs)
+    let out: Vec<(f32, f32)> = []
+    let run: u64 = 0
+    for x in xs {
+        let a = run.to_f64() / whole.to_f64()
+        run += x.value
+        out.push((a.to_f32(), (run.to_f64() / whole.to_f64()).to_f32()))
+    }
+    out
+}
+
+/// The unit vector pointing at `turn`.
+pub fn direction(turn: f32) -> (f32, f32) {
+    let a = turn * TAU
+    (std.f32.sin(a), -std.f32.cos(a))
+}
+
+/// The angle of the point `(dx, dy)` from the centre, in turns.
+pub fn turn_of(dx: f32, dy: f32) -> f32 {
+    let t = std.f32.atan2(dx, -dy) / TAU
+    if t < 0.0 { t + 1.0 } else { t }
+}
+
+/// The slice under `(dx, dy)`, measured from the centre.
+pub fn hit(spans: Vec<(f32, f32)>, inner: f32, outer: f32, dx: f32, dy: f32) -> Option<u64> {
+    let d = std.f32.sqrt(dx * dx + dy * dy)
+    if d < inner || d > outer { return .None }
+    let t = turn_of(dx, dy)
+    for i in 0..spans.len() {
+        let (a, b) = spans[i]
+        if t >= a && t < b { return .Some(i) }
+    }
+    .None
+}
+
+/// The centre for a `w` by `h` label that lies wholly inside the slice with `margin` to spare on
+/// every side, or `.None` when there isn't room for it.
+pub fn label_spot(span: (f32, f32), inner: f32, outer: f32, w: f32, h: f32, margin: f32) -> Option<(f32, f32)> {
+    let (a, b) = span
+    let mid = (a + b) * 0.5
+    let (ux, uy) = direction(mid)
+    let hw = w * 0.5 + margin
+    let hh = h * 0.5 + margin
+    // Prefer the middle of the ring; a full pie reads better a little further out.
+    let want = if inner > 0.0 { (inner + outer) * 0.5 } else { outer * 0.64 }
+    for step in 0..12u64 {
+        for side in 0..2u64 {
+            let off = outer * 0.03 * step.to_f32()
+            let r = if side == 0 { want + off } else { want - off }
+            let cx = ux * r
+            let cy = uy * r
+            if fits(a, b, inner, outer, cx, cy, hw, hh) { return .Some((cx, cy)) }
+        }
+    }
+    .None
+}
+
+/// Checks points all round the box's edge, which also catches a ring's hole poking into a side.
+priv fn fits(a: f32, b: f32, inner: f32, outer: f32, cx: f32, cy: f32, hw: f32, hh: f32) -> bool {
+    for i in 0..9u64 {
+        let k = i.to_f32() / 4.0 - 1.0
+        let edge: [(f32, f32); 4] = [(cx + hw * k, cy - hh), (cx + hw * k, cy + hh), (cx - hw, cy + hh * k), (cx + hw, cy + hh * k)]
+        for j in 0..4u64 {
+            let (x, y) = edge[j]
+            let d = std.f32.sqrt(x * x + y * y)
+            if d < inner || d > outer { return false }
+            if b - a < 0.9999 {
+                let t = turn_of(x, y)
+                if t < a || t > b { return false }
+            }
+        }
+    }
+    true
+}

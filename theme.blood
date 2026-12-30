@@ -1,0 +1,174 @@
+/// A theme is a folder with a `theme.json`, and optionally a picture and a font. Positions are in
+/// the picture's pixels; `scale` turns them into points on screen.
+namespace rampie
+
+@derive(std.Json)
+pub struct Theme {
+    pub name: str
+    pub width: f32
+    pub height: f32
+    pub scale: f32 = 0.4
+    /// A PNG with a transparent background, drawn under everything.
+    pub art: str = ""
+    pub font: str = ""
+    pub panel: Option<Panel>
+    pub pie: Pie
+    pub list: List
+    pub labels: Vec<Label> = []
+    pub buttons: Vec<Button> = []
+    pub meter: Option<Meter>
+}
+
+@derive(std.Json)
+pub struct Panel { pub bg: str, pub border: str = "", pub radius: f32 = 0.0 }
+
+@derive(std.Json)
+pub struct Pie {
+    pub x: f32
+    pub y: f32
+    pub r: f32
+    /// Radius of the hole; 0 for a full pie.
+    pub inner: f32 = 0.0
+    /// How far the selected slice moves out.
+    pub pop: f32 = 8.0
+    pub gap: f32 = 4.0
+    pub gap_ink: str = "#000000"
+    pub inks: Vec<str>
+    pub other: str
+    /// Fill of the selected slice. Empty keeps its own.
+    pub active: str = ""
+    pub size: f32 = 24.0
+    pub ink: str = "#ffffff"
+    pub active_ink: str = ""
+    /// Percentages on dark slices. Empty uses `ink`.
+    pub dark_ink: str = ""
+}
+
+@derive(std.Json)
+pub struct List {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub row_h: f32
+    /// Rows, counting "Other".
+    pub rows: u64 = 7
+    pub size: f32 = 28.0
+    pub ink: str = "#ffffff"
+    pub active_ink: str = ""
+    pub active_bg: str = ""
+    pub radius: f32 = 0.0
+    pub pad: f32 = 12.0
+    /// Width of the percentage and amount columns.
+    pub percent_w: f32 = 80.0
+    pub amount_w: f32 = 150.0
+    pub dots: bool = false
+    pub upper: bool = false
+    /// Writes `4.2G` rather than `4.2 GB`.
+    pub short: bool = false
+}
+
+/// Live text. `show` is `name`, `amount`, `percent`, `detail` (amount and percent), `line` (name
+/// and amount), `usage`, `usage-short` or `metric`. With nothing selected they describe the machine.
+@derive(std.Json)
+pub struct Label {
+    pub show: str
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub size: f32
+    pub ink: str
+    pub align: str = "center"
+    pub bold: bool = false
+    pub upper: bool = false
+}
+
+/// `act` is `ram`, `cpu`, `kill`, `freeze`, `next`, `prev`, `hide` or `quit`.
+@derive(std.Json)
+pub struct Button {
+    pub act: str
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub label: str = ""
+    pub size: f32 = 24.0
+    pub ink: str = "#ffffff"
+    pub bg: str = ""
+    pub radius: f32 = 0.0
+    /// Used while the button's setting is on, such as `ram` when memory is showing.
+    pub on_ink: str = ""
+    pub on_bg: str = ""
+    /// Drawn over the button while it can't be used, to dim it.
+    pub off_bg: str = ""
+    /// Hides the button while it can't be used.
+    pub hide_off: bool = false
+    pub system_font: bool = false
+}
+
+/// How full the machine is: a row of lights along an arc, or a bar.
+@derive(std.Json)
+pub struct Meter {
+    pub kind: str
+    pub x: f32
+    pub y: f32
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub r: f32 = 0.0
+    /// Arc ends in turns from 12 o'clock; may be negative.
+    pub from: f32 = 0.0
+    pub to: f32 = 0.0
+    pub lights: u64 = 12
+    pub size: f32 = 20.0
+    pub inks: Vec<str>
+    pub off: str = "#00000000"
+}
+
+priv fn nibble(b: u8) -> Option<u32> {
+    if b >= 48 && b <= 57 { .Some((b - 48).to_u32()) }
+    else if b >= 97 && b <= 102 { .Some((b - 87).to_u32()) }
+    else if b >= 65 && b <= 70 { .Some((b - 55).to_u32()) }
+    else { .None }
+}
+
+/// Reads `#rrggbb` or `#rrggbbaa`.
+pub fn color(hex: str) -> Option<ui.Color> {
+    if (hex.len() != 7 && hex.len() != 9) || hex.byte(0) != 35 { return .None }
+    let v: [u32; 4] = [0, 0, 0, 255]
+    for i in 0..(hex.len() - 1) / 2 {
+        let .Some(hi) = nibble(hex.byte(1 + i * 2)) else { return .None }
+        let .Some(lo) = nibble(hex.byte(2 + i * 2)) else { return .None }
+        v[i] = hi * 16 + lo
+    }
+    .Some(ui.Color.srgb(v[0].to_u8(), v[1].to_u8(), v[2].to_u8(), v[3].to_f32() / 255.0))
+}
+
+/// `hex`, or `fallback` when it is empty.
+pub fn ink(hex: str, fallback: str) -> ui.Color {
+    color(if hex.is_empty() { fallback } else { hex }) ?? ui.Color.clear()
+}
+
+/// What is wrong with a theme, in words for its author, or `.None`.
+pub fn Theme.problem(t: Theme) -> Option<str> {
+    if !(t.width > 0.0 && t.height > 0.0 && t.scale > 0.0) { return .Some("width, height and scale must be above 0") }
+    if t.width * t.scale > 3000.0 || t.height * t.scale > 3000.0 { return .Some("it is larger than 3000 points") }
+    if !(t.pie.r > 0.0) || t.pie.inner < 0.0 || t.pie.inner >= t.pie.r { return .Some("pie.r must be above 0 and pie.inner") }
+    if t.pie.inks.is_empty() { return .Some("pie.inks needs a colour") }
+    if t.list.rows < 2 || t.list.rows > 20 { return .Some("list.rows must be 2 to 20") }
+    if t.meter is .Some(m) && (m.inks.is_empty() || m.lights < 2 || m.lights > 100) { return .Some("meter needs inks and 2 to 100 lights") }
+    let inks: Vec<str> = [t.pie.gap_ink.clone(), t.pie.other.clone(), t.pie.active.clone(), t.pie.ink.clone(), t.pie.active_ink.clone(), t.pie.dark_ink.clone(),
+        t.list.ink.clone(), t.list.active_ink.clone(), t.list.active_bg.clone()]
+    for x in t.pie.inks { inks.push(x.clone()) }
+    for x in t.labels { inks.push(x.ink.clone()) }
+    for b in t.buttons {
+        inks.push(b.ink.clone())
+        inks.push(b.bg.clone())
+        inks.push(b.on_ink.clone())
+        inks.push(b.on_bg.clone())
+        inks.push(b.off_bg.clone())
+    }
+    if t.panel is .Some(p) { inks.push(p.bg.clone()); inks.push(p.border.clone()) }
+    if t.meter is .Some(m) { inks.push(m.off.clone()); for x in m.inks { inks.push(x.clone()) } }
+    for x in inks { if !x.is_empty() && color(x) is .None { return .Some("\"$x\" isn't a colour like #ff8800") } }
+    .None
+}

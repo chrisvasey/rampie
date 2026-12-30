@@ -34,7 +34,7 @@ test "groups add up and CPU is the change between readings" {
     assert s.groups[0].cpu == 750
     assert s.cpu_used == 1000
     let xs = slices(s, .Ram, 6)
-    assert xs.len() == 2 && xs[1].rest && xs[1].value == 700
+    assert xs.len() == 2 && xs[1].rest && xs[1].ram == 700 && xs[1].cpu == 250
     assert !xs[1].killable
 }
 
@@ -54,8 +54,16 @@ test "only the biggest get a slice" {
     for i in 0..10u64 { ps.push(proc(i.to_i32(), "/opt/tool$i/run$i", (i + 1) * 100, 0)) }
     let xs = slices(snapshot(Reading {}, Reading { procs: ps }), .Ram, 4)
     assert xs.len() == 4
-    assert xs[0].value == 1000 && xs[2].value == 800
-    assert xs[3].rest && total_of(xs) == 5500
+    assert xs[0].ram == 1000 && xs[2].ram == 800
+    assert xs[3].rest && total_of(xs, .Ram) == 5500
+}
+
+test "an app that is heavy on only one of memory and CPU still gets a slice" {
+    let s = Snapshot { groups: [Group { name: "big", mem: 900 }, Group { name: "mid", mem: 80, cpu: 10 }, Group { name: "busy", mem: 20, cpu: 990 }] }
+    let xs = slices(s, .Ram, 3)
+    assert xs[0].name == "big" && xs[1].name == "busy" && xs[2].rest
+    assert xs[2].ram == 80 && xs[2].cpu == 10
+    assert slices(s, .Cpu, 3)[0].name == "busy"
 }
 
 test "numbers read naturally" {

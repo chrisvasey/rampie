@@ -40,10 +40,11 @@ pub struct Group {
     pub targets: Vec<Target> = []
 }
 
-/// One slice and its row in the list.
+/// One app's slice of both pies, and its row in the list.
 pub struct Slice {
     pub name: str
-    pub value: u64
+    pub ram: u64 = 0
+    pub cpu: u64 = 0
     pub count: u64 = 0
     pub killable: bool = false
     pub rest: bool = false
@@ -132,33 +133,45 @@ pub fn Snapshot.find(s: Snapshot, name: str) -> Option<u64> {
     .None
 }
 
-/// The biggest groups, largest first, then "Other" for everything else. "Other" includes use that
-/// macOS reports for the machine but not for any process we may read.
-pub fn slices(s: Snapshot, m: Metric, rows: u64) -> Vec<Slice> {
-    let all: Vec<Slice> = []
-    let sum: u64 = 0
-    for g in s.groups {
-        let value = match m { .Ram => g.mem, .Cpu => g.cpu }
-        sum += value
-        if value > 0 { all.push(Slice { name: g.name.clone(), value, count: g.targets.len(), killable: g.killable }) }
+/// The apps that take the biggest share of either memory or CPU, ordered by `sort`, then "Other" for
+/// everything else. "Other" includes use that macOS reports for the machine but not for any process
+/// we may read.
+pub fn slices(s: Snapshot, sort: Metric, rows: u64) -> Vec<Slice> {
+    let ram: u64 = 0
+    let cpu: u64 = 0
+    for g in s.groups { ram += g.mem; cpu += g.cpu }
+    ram = std.num.max(ram, s.mem_used)
+    cpu = std.num.max(cpu, s.cpu_used)
+    let order: Vec<(f64, u64)> = []
+    for i in 0..s.groups.len() {
+        let share = std.num.max(share_of(s.groups[i].mem, ram), share_of(s.groups[i].cpu, cpu))
+        if share > 0.0 { order.push((share, i)) }
     }
-    all.sort_by { a, b => if a.value > b.value { .Less } else if a.value < b.value { .Greater } else { a.name.cmp(b.name) } }
+    order.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { s.groups[a.1].name.cmp(s.groups[b.1].name) } }
     let keep = if rows > 1 { rows - 1 } else { 0 }
     let out: Vec<Slice> = []
-    let shown: u64 = 0
-    for x in all {
+    for (_share, i) in order {
         if out.len() >= keep { break }
-        shown += x.value
-        out.push(Slice { name: x.name.clone(), value: x.value, count: x.count, killable: x.killable })
+        let g = s.groups[i]
+        ram -= g.mem
+        cpu -= g.cpu
+        out.push(Slice { name: g.name.clone(), ram: g.mem, cpu: g.cpu, count: g.targets.len(), killable: g.killable })
     }
-    let whole = std.num.max(sum, s.used(m))
-    if whole > shown { out.push(Slice { name: "Other", value: whole - shown, rest: true }) }
+    out.sort_by { a, b =>
+        let (x, y) = (a.of(sort), b.of(sort))
+        if x > y { .Less } else if x < y { .Greater } else { a.name.cmp(b.name) }
+    }
+    if ram > 0 || cpu > 0 { out.push(Slice { name: "Other", ram, cpu, rest: true }) }
     out
 }
 
-pub fn total_of(xs: Vec<Slice>) -> u64 {
+priv fn share_of(value: u64, whole: u64) -> f64 { if whole == 0 { 0.0 } else { value.to_f64() / whole.to_f64() } }
+
+pub fn Slice.of(x: Slice, m: Metric) -> u64 { match m { .Ram => x.ram, .Cpu => x.cpu } }
+
+pub fn total_of(xs: Vec<Slice>, m: Metric) -> u64 {
     let t: u64 = 0
-    for x in xs { t += x.value }
+    for x in xs { t += x.of(m) }
     t
 }
 
@@ -184,14 +197,17 @@ pub fn amount(value: u64, m: Metric) -> str {
     }
 }
 
-/// `26 of 36 GB used`, or the short `26/36 GB`.
+/// The short form for narrow places: `4.2G`, `0.61C`.
+pub fn amount_short(value: u64, m: Metric) -> str { amount(value, m).replace(" GB", "G").replace(" MB", "M").replace(" cores", "C") }
+
+/// `26 of 36 GB used`, or the short `RAM 26/36`.
 pub fn usage(s: Snapshot, m: Metric, short: bool) -> str {
     match m {
         .Ram => {
             let used = std.text.fmt_f64_fixed(s.mem_used.to_f64() / GB, 0)
             let total = std.text.fmt_f64_fixed(s.mem_total.to_f64() / GB, 0)
-            if short { "$used/$total GB" } else { "$used of $total GB used" }
+            if short { "RAM $used/$total" } else { "$used of $total GB used" }
         }
-        .Cpu => if short { "${percent(s.cpu_used, s.cpu_total)} BUSY" } else { "${percent(s.cpu_used, s.cpu_total)} of ${s.cpu_total / 1000} cores used" }
+        .Cpu => if short { "CPU ${percent(s.cpu_used, s.cpu_total)}" } else { "${percent(s.cpu_used, s.cpu_total)} of ${s.cpu_total / 1000} cores used" }
     }
 }

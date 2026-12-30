@@ -12,36 +12,49 @@ pub struct Theme {
     pub art: str = ""
     pub font: str = ""
     pub panel: Option<Panel>
-    pub pie: Pie
+    pub slices: Look
+    pub pies: Vec<Pie>
     pub list: List
     pub labels: Vec<Label> = []
     pub buttons: Vec<Button> = []
-    pub meter: Option<Meter>
+    pub meters: Vec<Meter> = []
 }
 
 @derive(std.Json)
 pub struct Panel { pub bg: str, pub border: str = "", pub radius: f32 = 0.0 }
 
+/// How slices look, in every pie. An app keeps its colour from one pie to the next.
+@derive(std.Json)
+pub struct Look {
+    /// At least one for each row but "Other", or apps share colours.
+    pub inks: Vec<str>
+    pub other: str
+    /// Fill of the selected slice. Empty keeps its own.
+    pub active: str = ""
+    pub gap: f32 = 4.0
+    pub gap_ink: str = "#000000"
+    /// How far the selected slice moves out.
+    pub pop: f32 = 8.0
+    /// Percentages, and those on the selected slice and on dark slices. Empty uses `ink`.
+    pub ink: str = "#ffffff"
+    pub active_ink: str = ""
+    pub dark_ink: str = ""
+}
+
+/// `of` is `ram` or `cpu`, here and in everything else that shows one of them.
 @derive(std.Json)
 pub struct Pie {
+    pub of: str
     pub x: f32
     pub y: f32
     pub r: f32
     /// Radius of the hole; 0 for a full pie.
     pub inner: f32 = 0.0
-    /// How far the selected slice moves out.
-    pub pop: f32 = 8.0
-    pub gap: f32 = 4.0
-    pub gap_ink: str = "#000000"
-    pub inks: Vec<str>
-    pub other: str
-    /// Fill of the selected slice. Empty keeps its own.
-    pub active: str = ""
+    /// Text size of the percentages.
     pub size: f32 = 24.0
-    pub ink: str = "#ffffff"
-    pub active_ink: str = ""
-    /// Percentages on dark slices. Empty uses `ink`.
-    pub dark_ink: str = ""
+    /// Fills the hole and writes RAM or CPU in it, at this text size. 0 leaves the hole open.
+    pub hub: f32 = 0.0
+    pub hub_ink: str = "#ffffff"
 }
 
 @derive(std.Json)
@@ -58,20 +71,29 @@ pub struct List {
     pub active_bg: str = ""
     pub radius: f32 = 0.0
     pub pad: f32 = 12.0
-    /// Width of the percentage and amount columns.
-    pub percent_w: f32 = 80.0
-    pub amount_w: f32 = 150.0
+    /// Left to right. The name gets the space before the first.
+    pub columns: Vec<Column>
     pub dots: bool = false
     pub upper: bool = false
-    /// Writes `4.2G` rather than `4.2 GB`.
-    pub short: bool = false
 }
 
-/// Live text. `show` is `name`, `amount`, `percent`, `detail` (amount and percent), `line` (name
-/// and amount), `usage`, `usage-short` or `metric`. With nothing selected they describe the machine.
+/// `show` is `percent`, `amount` (`4.2 GB`) or `short` (`4.2G`). `right` is the right edge of the
+/// text, from the left of the list.
+@derive(std.Json)
+pub struct Column {
+    pub of: str
+    pub show: str
+    pub right: f32
+    pub w: f32
+}
+
+/// Live text. For the metric in `of`, `show` is `amount`, `percent`, `usage`, `usage-short` or
+/// `metric` (its name). For both at once it is `both` or `both-short` (amounts), `name`, or
+/// `selected` (the name, or nothing). With nothing selected the rest describe the machine.
 @derive(std.Json)
 pub struct Label {
     pub show: str
+    pub of: str = ""
     pub x: f32
     pub y: f32
     pub w: f32
@@ -83,7 +105,7 @@ pub struct Label {
     pub upper: bool = false
 }
 
-/// `act` is `ram`, `cpu`, `kill`, `freeze`, `next`, `prev`, `hide` or `quit`.
+/// `act` is `ram` or `cpu` (sort by it), `kill`, `freeze`, `next`, `prev`, `hide` or `quit`.
 @derive(std.Json)
 pub struct Button {
     pub act: str
@@ -96,7 +118,7 @@ pub struct Button {
     pub ink: str = "#ffffff"
     pub bg: str = ""
     pub radius: f32 = 0.0
-    /// Used while the button's setting is on, such as `ram` when memory is showing.
+    /// Used while the button's setting is on, such as `ram` when sorting by memory.
     pub on_ink: str = ""
     pub on_bg: str = ""
     /// Drawn over the button while it can't be used, to dim it.
@@ -109,6 +131,7 @@ pub struct Button {
 /// How full the machine is: a row of lights along an arc, or a bar.
 @derive(std.Json)
 pub struct Meter {
+    pub of: str
     pub kind: str
     pub x: f32
     pub y: f32
@@ -121,8 +144,11 @@ pub struct Meter {
     pub lights: u64 = 12
     pub size: f32 = 20.0
     pub inks: Vec<str>
+    /// Unlit lights, or the bar's track.
     pub off: str = "#00000000"
 }
+
+pub fn metric_named(s: str) -> Option<Metric> { match s { "ram" => .Some(.Ram), "cpu" => .Some(.Cpu), _ => .None } }
 
 priv fn nibble(b: u8) -> Option<u32> {
     if b >= 48 && b <= 57 { .Some((b - 48).to_u32()) }
@@ -152,13 +178,32 @@ pub fn ink(hex: str, fallback: str) -> ui.Color {
 pub fn Theme.problem(t: Theme) -> Option<str> {
     if !(t.width > 0.0 && t.height > 0.0 && t.scale > 0.0) { return .Some("width, height and scale must be above 0") }
     if t.width * t.scale > 3000.0 || t.height * t.scale > 3000.0 { return .Some("it is larger than 3000 points") }
-    if !(t.pie.r > 0.0) || t.pie.inner < 0.0 || t.pie.inner >= t.pie.r { return .Some("pie.r must be above 0 and pie.inner") }
-    if t.pie.inks.is_empty() { return .Some("pie.inks needs a colour") }
+    if t.pies.is_empty() { return .Some("pies needs at least one pie") }
+    let ofs: Vec<str> = []
+    for p in t.pies {
+        if !(p.r > 0.0) || p.inner < 0.0 || p.inner >= p.r { return .Some("a pie's r must be above 0 and above its inner") }
+        ofs.push(p.of.clone())
+    }
+    for c in t.list.columns {
+        ofs.push(c.of.clone())
+        if c.show != "percent" && c.show != "amount" && c.show != "short" { return .Some("a column can't show \"${c.show}\"") }
+    }
+    for l in t.labels {
+        let single = l.show == "amount" || l.show == "percent" || l.show == "usage" || l.show == "usage-short" || l.show == "metric"
+        let both = l.show == "both" || l.show == "both-short" || l.show == "name" || l.show == "selected"
+        if !single && !both { return .Some("a label can't show \"${l.show}\"") }
+        if single { ofs.push(l.of.clone()) }
+    }
+    for m in t.meters {
+        ofs.push(m.of.clone())
+        if m.inks.is_empty() || m.lights < 2 || m.lights > 100 { return .Some("a meter needs inks and 2 to 100 lights") }
+    }
+    for x in ofs { if metric_named(x) is .None { return .Some("\"of\" must be ram or cpu, not \"$x\"") } }
+    if t.slices.inks.is_empty() { return .Some("slices.inks needs a colour") }
     if t.list.rows < 2 || t.list.rows > 20 { return .Some("list.rows must be 2 to 20") }
-    if t.meter is .Some(m) && (m.inks.is_empty() || m.lights < 2 || m.lights > 100) { return .Some("meter needs inks and 2 to 100 lights") }
-    let inks: Vec<str> = [t.pie.gap_ink.clone(), t.pie.other.clone(), t.pie.active.clone(), t.pie.ink.clone(), t.pie.active_ink.clone(), t.pie.dark_ink.clone(),
+    let inks: Vec<str> = [t.slices.gap_ink.clone(), t.slices.other.clone(), t.slices.active.clone(), t.slices.ink.clone(), t.slices.active_ink.clone(), t.slices.dark_ink.clone(),
         t.list.ink.clone(), t.list.active_ink.clone(), t.list.active_bg.clone()]
-    for x in t.pie.inks { inks.push(x.clone()) }
+    for x in t.slices.inks { inks.push(x.clone()) }
     for x in t.labels { inks.push(x.ink.clone()) }
     for b in t.buttons {
         inks.push(b.ink.clone())
@@ -168,7 +213,8 @@ pub fn Theme.problem(t: Theme) -> Option<str> {
         inks.push(b.off_bg.clone())
     }
     if t.panel is .Some(p) { inks.push(p.bg.clone()); inks.push(p.border.clone()) }
-    if t.meter is .Some(m) { inks.push(m.off.clone()); for x in m.inks { inks.push(x.clone()) } }
+    for p in t.pies { inks.push(p.hub_ink.clone()) }
+    for m in t.meters { inks.push(m.off.clone()); for x in m.inks { inks.push(x.clone()) } }
     for x in inks { if !x.is_empty() && color(x) is .None { return .Some("\"$x\" isn't a colour like #ff8800") } }
     .None
 }

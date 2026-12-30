@@ -1,6 +1,6 @@
 # Rampie
 
-An overlay that shows which apps are using your memory and CPU as a pie chart, and lets you stop them. macOS only, written in [Blood](https://github.com/anomalyco/blood).
+An overlay with two pies, one for memory and one for CPU, that shows which apps are using them and lets you stop those apps. macOS only, written in [Blood](https://github.com/anomalyco/blood).
 
 ## Use
 
@@ -10,12 +10,13 @@ Build and open it:
     open build/Rampie.app
 
 - `⌥⌘M` shows or hides the overlay from anywhere. It has no Dock icon.
-- Hover over a slice or row to select an app. Click to keep it selected.
+- Hover over a slice or row to select an app in both pies and the list. Click to keep it selected.
+- The RAM and CPU buttons order the list. An app keeps its colour while it is on show.
 - **Kill** asks the app to quit, so it can save first. If it is still running after 4 seconds, the button changes to force it.
 - Drag the background to move the overlay.
 - `Esc` hides it. `⌘Q` quits Rampie when the overlay has focus.
 
-Percentages are shares of the pie. Apps' memory can add up to more than the "used" figure because macOS compresses some of it. "Other" holds small apps and anything macOS won't let Rampie read. "macOS" is the system's own processes. Neither can be killed.
+Percentages are shares of the pie. Apps' memory can add up to more than the "used" figure because macOS compresses some of it. The list shows the apps that take the biggest share of either memory or CPU. "Other" holds the rest and anything macOS won't let Rampie read. "macOS" is the system's own processes. Neither can be killed.
 
 ## Settings
 

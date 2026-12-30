@@ -61,10 +61,14 @@ pub struct Skin {
 pub struct App {
     pub skins: Vec<Skin>
     pub skin: u64 = 0
-    pub metric: Metric = Metric.Ram
+    /// What the list is ordered by.
+    pub sort: Metric = Metric.Ram
     pub snap: Snapshot = Snapshot {}
     pub slices: Vec<Slice> = []
-    pub spans: Vec<(f32, f32)> = []
+    pub ram_spans: Vec<(f32, f32)> = []
+    pub cpu_spans: Vec<(f32, f32)> = []
+    /// Which of the theme's colours each app on show has.
+    pub hues: Vec<(str, u64)> = []
     pub selected: Option<str> = .None
     /// A clicked slice stays selected while the pointer crosses others on its way to Kill.
     pub pinned: bool = false
@@ -82,15 +86,31 @@ pub const DWELL_NS: u64 = 130_000_000
 /// How long an app gets to quit by itself before Force is offered.
 pub const GRACE_NS: u64 = 4_000_000_000
 
-/// Recomputes the slices after new readings, a new theme or a switch between memory and CPU.
+/// Recomputes the slices after new readings, a new theme or a change of order.
 pub fn App.refresh(mut a: App) {
-    a.slices = slices(a.snap, a.metric, a.skins[a.skin].theme.list.rows)
-    a.spans = spans(a.slices)
+    a.slices = slices(a.snap, a.sort, a.skins[a.skin].theme.list.rows)
+    a.ram_spans = spans(a.slices, .Ram)
+    a.cpu_spans = spans(a.slices, .Cpu)
+    // Apps still on show keep their colour, however the order changes; new ones take what is free.
+    let hues: Vec<(str, u64)> = []
+    for x in a.slices { if !x.rest && a.hue(x.name) is .Some(h) { hues.push((x.name.clone(), h)) } }
+    for x in a.slices {
+        if x.rest || hues.any({ h => h.0 == x.name }) { continue }
+        let free: u64 = 0
+        while hues.any({ h => h.1 == free }) { free += 1 }
+        hues.push((x.name.clone(), free))
+    }
+    a.hues = move hues
     if a.selected is .Some(name) {
         // An app that has shrunk out of the top few is still selected; one that quit is not.
         let here = name == "Other" || a.snap.find(name) is .Some(_)
         if !here { a.selected = .None; a.pinned = false }
     }
+}
+
+pub fn App.hue(a: App, name: str) -> Option<u64> {
+    for h in a.hues { if h.0 == name { return .Some(h.1) } }
+    .None
 }
 
 pub fn App.selected_slice(a: App) -> Option<u64> {
@@ -166,8 +186,8 @@ pub fn App.on(mut a: App, msg: Msg) {
         .Drag { dx, dy } => a.wants.push(.Move { dx, dy })
         .Toggle => { a.visible = !a.visible; a.wants.push(.Visible(a.visible)) }
         .Do(act) => match act {
-            .Ram => { a.metric = .Ram; a.refresh() }
-            .Cpu => { a.metric = .Cpu; a.refresh() }
+            .Ram => { a.sort = .Ram; a.refresh() }
+            .Cpu => { a.sort = .Cpu; a.refresh() }
             .Freeze => a.frozen = !a.frozen
             .Next => turn_skin(mut a, 1)
             .Prev => turn_skin(mut a, a.skins.len() - 1)

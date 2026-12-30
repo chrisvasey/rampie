@@ -3,10 +3,11 @@ namespace rampie
 priv fn test_app() -> App {
     let t = Theme {
         name: "T", width: 1000.0, height: 500.0, scale: 0.5,
-        pie: Pie { x: 250.0, y: 250.0, r: 200.0, inner: 120.0, inks: ["#ffffff"], other: "#333333" }
-        list: List { x: 500.0, y: 0.0, w: 400.0, row_h: 50.0, rows: 5 }
+        slices: Look { inks: ["#ffffff"], other: "#333333" }
+        pies: [Pie { of: "ram", x: 250.0, y: 250.0, r: 200.0, inner: 120.0 }, Pie { of: "cpu", x: 700.0, y: 400.0, r: 80.0 }]
+        list: List { x: 500.0, y: 0.0, w: 400.0, row_h: 50.0, rows: 5, columns: [Column { of: "ram", show: "percent", right: 390.0, w: 80.0 }] }
         buttons: [Button { act: "kill", label: "Kill", x: 200.0, y: 220.0, w: 100.0, h: 60.0, hide_off: true }]
-        panel: .None, meter: .None
+        panel: .None
     }
     let a = App { skins: [Skin { id: "t", theme: t }], snap: sample() }
     a.refresh()
@@ -42,6 +43,38 @@ test "hovering a row selects the same app" {
     let a = test_app()
     drive(mut a, [.Move { x: 300.0, y: 37.0 }])
     assert a.selected == .Some("Xcode")
+}
+
+test "hovering the CPU pie selects the same way" {
+    let a = test_app()
+    // Chrome has 25% of the CPU in use and Xcode the next 43%, so straight down is Xcode.
+    drive(mut a, [.Move { x: 350.0, y: 225.0 }])
+    assert a.selected == .Some("Xcode")
+}
+
+test "an app keeps its colour when the order changes" {
+    let a = test_app()
+    let chrome = a.hue("Google Chrome")
+    let xcode = a.hue("Xcode")
+    assert chrome is .Some(_) && chrome != xcode
+    a.on(.Do(.Cpu))
+    assert a.slices[0].name == "Xcode"
+    assert a.hue("Google Chrome") == chrome && a.hue("Xcode") == xcode
+    let _ = a.snap.groups.remove(0)?
+    a.refresh()
+    // Its colour goes to the app that takes its place, and nobody else changes.
+    assert a.hue("Google Chrome") is .None && a.hue("Xcode") == xcode
+    assert a.hues.any({ h => h.1 == (chrome ?? 99) })
+}
+
+test "nothing is drawn wrong before there is a CPU reading" {
+    let a = test_app()
+    a.snap.cpu_used = 0
+    for i in 0..a.snap.groups.len() { a.snap.groups[i].cpu = 0 }
+    a.refresh()
+    assert a.cpu_spans[0] == (0.0, 0.0)
+    drive(mut a, [.Move { x: 350.0, y: 225.0 }])
+    assert a.selected is .None
 }
 
 test "passing quickly over another slice doesn't change what Kill would stop" {
@@ -129,7 +162,7 @@ test "a theme with a mistake says what is wrong" {
     assert color("ff8800") is .None
     let a = test_app()
     assert a.skins[0].theme.problem() is .None
-    a.skins[0].theme.pie.other = "blue"
+    a.skins[0].theme.slices.other = "blue"
     assert a.skins[0].theme.problem() is .Some(_)
 }
 

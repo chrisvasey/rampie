@@ -40,37 +40,43 @@ priv fn words(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, s: 
     }
 }
 
-priv fn metric_word(m: Metric) -> str { match m { .Ram => "Memory", .Cpu => "CPU" } }
-
 /// The text for one of a theme's labels.
-pub fn App.words(a: App, show: str) -> str {
-    let short = match a.metric { .Ram => "RAM", .Cpu => "CPU" }
-    if show == "usage" { return usage(a.snap, a.metric, false) }
-    if show == "usage-short" { return usage(a.snap, a.metric, true) }
-    if show == "metric" { return short }
-    let name = metric_word(a.metric)
-    let value = a.snap.used(a.metric)
-    let whole = a.snap.total(a.metric)
-    if a.selected is .Some(s) {
-        name = s.clone()
-        whole = total_of(a.slices)
-        value = 0
-        if a.selected_slice() is .Some(i) { value = a.slices[i].value }
-        else if a.snap.find(s) is .Some(g) { value = match a.metric { .Ram => a.snap.groups[g].mem, .Cpu => a.snap.groups[g].cpu } }
-    }
+pub fn App.words(a: App, show: str, of: str) -> str {
     match show {
-        "name" => name
-        "amount" => amount(value, a.metric)
-        "percent" => percent(value, whole)
-        "detail" => "${amount(value, a.metric)}  ${percent(value, whole)}"
-        _ => ""
+        "name" => if a.selected is .Some(s) { s.clone() } else { "This Mac" }
+        "selected" => if a.selected is .Some(s) { s.clone() } else { "" }
+        "both" => "${amount(a.shown(.Ram).0, .Ram)}  ${amount(a.shown(.Cpu).0, .Cpu)}"
+        "both-short" => "${amount_short(a.shown(.Ram).0, .Ram)}  ${amount_short(a.shown(.Cpu).0, .Cpu)}"
+        _ => {
+            let .Some(m) = metric_named(of) else { return "" }
+            let (value, whole) = a.shown(m)
+            match show {
+                "metric" => match m { .Ram => "RAM", .Cpu => "CPU" }
+                "usage" => usage(a.snap, m, false)
+                "usage-short" => usage(a.snap, m, true)
+                "amount" => amount(value, m)
+                "percent" => percent(value, whole)
+                _ => ""
+            }
+        }
     }
+}
+
+/// The selected app's use and the whole pie, or the machine's use and what it has.
+priv fn App.shown(a: App, m: Metric) -> (u64, u64) {
+    let .Some(s) = a.selected else { return (a.snap.used(m), a.snap.total(m)) }
+    let whole = total_of(a.slices, m)
+    if a.selected_slice() is .Some(i) { return (a.slices[i].of(m), whole) }
+    let .Some(g) = a.snap.find(s) else { return (0, whole) }
+    (match m { .Ram => a.snap.groups[g].mem, .Cpu => a.snap.groups[g].cpu }, whole)
 }
 
 priv fn upper_if(on: bool, s: str) -> str { if on { std.text.upper(s) } else { s.clone() } }
 
-priv fn slice_ink(t: Theme, xs: Vec<Slice>, i: u64) -> ui.Color {
-    if xs[i].rest { ink(t.pie.other, "") } else { ink(t.pie.inks[i % t.pie.inks.len()], "") }
+priv fn slice_ink(a: App, i: u64) -> ui.Color {
+    let look = a.skins[a.skin].theme.slices
+    if a.slices[i].rest { return ink(look.other, "") }
+    ink(look.inks[(a.hue(a.slices[i].name) ?? i) % look.inks.len()], "")
 }
 
 priv fn wedge(mut c: ui.canvas.Ctx, cx: f32, cy: f32, inner: f32, outer: f32, a0: f32, a1: f32, color: ui.Color) {
@@ -79,78 +85,95 @@ priv fn wedge(mut c: ui.canvas.Ctx, cx: f32, cy: f32, inner: f32, outer: f32, a0
     c.arc(ui.canvas.Pt.new(cx, cy), (inner + outer) * 0.5, (a0 - quarter) * TAU, (a1 - quarter) * TAU, st)
 }
 
-priv fn draw_pie(a: App, mut v: ui.View<Msg>) {
+priv fn draw_pie(a: App, p: Pie, n: u64, mut v: ui.View<Msg>) {
+    let .Some(m) = metric_named(p.of) else { return }
     let sk = a.skins[a.skin]
     let t = sk.theme
+    let look = t.slices
     let s = t.scale
-    let outer = t.pie.r * s
-    let inner = t.pie.inner * s
-    let pop = t.pie.pop * s
-    let half = outer + pop + 1.0
+    let outer = p.r * s
+    let inner = p.inner * s
+    let pop = look.pop * s
+    let gap = look.gap * s
+    let half = outer + pop + gap + 1.0
     let sel = a.selected_slice()
-    place(mut v, "pie", t.pie.x * s - half, t.pie.y * s - half, half * 2.0, half * 2.0) { mut v =>
+    let arcs = match m { .Ram => a.ram_spans, .Cpu => a.cpu_spans }
+    // An app that uses none of this has no slice, and one slice alone needs no gaps.
+    let count: u64 = 0
+    for (from, to) in arcs { if to > from { count += 1 } }
+    place(mut v, "pie$n", p.x * s - half, p.y * s - half, half * 2.0, half * 2.0) { mut v =>
         v.canvas("ring", ui.Size { w: half * 2.0, h: half * 2.0 }) { mut c, _ =>
-            for i in 0..a.slices.len() {
+            let back = ink(look.gap_ink, "")
+            if p.hub > 0.0 { wedge(mut c, half, half, 0.0, outer + gap * 0.5, 0.0, 1.0, back) }
+            if count == 0 { wedge(mut c, half, half, inner, outer, 0.0, 1.0, ink(look.other, "")) }
+            for i in 0..arcs.len() {
                 if sel is .Some(k) && k == i { continue }
-                let (from, to) = a.spans[i]
-                wedge(mut c, half, half, inner, outer, from, to, slice_ink(t, a.slices, i))
+                let (from, to) = arcs[i]
+                if to > from { wedge(mut c, half, half, inner, outer, from, to, slice_ink(a, i)) }
             }
-            let line = ui.canvas.StrokeStyle { width: t.pie.gap * s, ink: ink(t.pie.gap_ink, "") }
-            if a.slices.len() > 1 {
-                for i in 0..a.spans.len() {
-                    let (x, y) = direction(a.spans[i].0)
+            let line = ui.canvas.StrokeStyle { width: gap, ink: back }
+            if count > 1 {
+                for (from, to) in arcs {
+                    if to <= from { continue }
+                    let (x, y) = direction(from)
                     c.line(ui.canvas.Pt.new(half + x * inner, half + y * inner), ui.canvas.Pt.new(half + x * (outer + 1.0), half + y * (outer + 1.0)), line)
                 }
             }
-            if sel is .Some(k) {
-                let (from, to) = a.spans[k]
+            if sel is .Some(k) && arcs[k].1 > arcs[k].0 {
+                let (from, to) = arcs[k]
                 let (x, y) = direction((from + to) * 0.5)
-                let color = if t.pie.active.is_empty() { slice_ink(t, a.slices, k) } else { ink(t.pie.active, "") }
-                let push = if a.slices.len() > 1 { pop } else { 0.0 }
+                let color = if look.active.is_empty() { slice_ink(a, k) } else { ink(look.active, "") }
+                let push = if count > 1 { pop } else { 0.0 }
                 // Trim both ends by the gap, so the selected slice stays clear of its neighbours.
-                let trim = t.pie.gap * s * 0.5 / ((inner + outer) * 0.5 * TAU)
+                let trim = gap * 0.5 / ((inner + outer) * 0.5 * TAU)
                 if to - from > trim * 3.0 { from += trim; to -= trim }
                 wedge(mut c, half + x * push, half + y * push, inner, outer, from, to, color)
             }
         }
         v.on_input { move e => match e.kind {
-            .Move => match hit(a.spans, inner, outer + pop, e.x - half, e.y - half) { .Some(i) => .Send(.Hover(i)), .None => .Send(.Away) }
+            .Move => match hit(arcs, inner, outer + pop, e.x - half, e.y - half) { .Some(i) => .Send(.Hover(i)), .None => .Send(.Away) }
             .Leave => .Send(.Away)
-            .Down { button: .Left, .. } => match hit(a.spans, inner, outer + pop, e.x - half, e.y - half) { .Some(i) => .Send(.Pick(i)), .None => .Pass }
+            .Down { button: .Left, .. } => match hit(arcs, inner, outer + pop, e.x - half, e.y - half) { .Some(i) => .Send(.Pick(i)), .None => .Pass }
             _ => .Pass
         } }
         // Percentages, only on slices with room for one.
-        let whole = total_of(a.slices)
-        let font = font_of(face_for(sk, true, false), t.pie.size * s, "center")
-        let h = t.pie.size * s * 0.8
-        for i in 0..a.slices.len() {
-            let text = percent(a.slices[i].value, whole)
+        let whole = total_of(a.slices, m)
+        let face = face_for(sk, true, false)
+        let font = font_of(face, p.size * s, "center")
+        let h = p.size * s * 0.8
+        for i in 0..arcs.len() {
+            if arcs[i].1 <= arcs[i].0 { continue }
+            let text = percent(a.slices[i].of(m), whole)
             let w = v.measure_text(text, font)
-            let .Some((x, y)) = label_spot(a.spans[i], inner, outer, w, h, 2.0) else { continue }
+            let .Some((x, y)) = label_spot(arcs[i], inner, outer, w, h, 2.0) else { continue }
             let on = if sel is .Some(k) { k == i } else { false }
-            let (ux, uy) = direction((a.spans[i].0 + a.spans[i].1) * 0.5)
-            let push = if on && a.slices.len() > 1 { pop } else { 0.0 }
-            let fill = if on && !t.pie.active.is_empty() { ink(t.pie.active, "") } else { slice_ink(t, a.slices, i) }
+            let (ux, uy) = direction((arcs[i].0 + arcs[i].1) * 0.5)
+            let push = if on && count > 1 { pop } else { 0.0 }
+            let fill = if on && !look.active.is_empty() { ink(look.active, "") } else { slice_ink(a, i) }
             let dark = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b < 0.14
-            let color = if on { ink(t.pie.active_ink, t.pie.ink) } else if dark { ink(t.pie.dark_ink, t.pie.ink) } else { ink(t.pie.ink, "") }
+            let color = if on { ink(look.active_ink, look.ink) } else if dark { ink(look.dark_ink, look.ink) } else { ink(look.ink, "") }
             words(mut v, "pct$i", half + x + ux * push - w * 0.5 - 8.0, half + y + uy * push - h * 0.5, w + 16.0, h, text, font, color)
+        }
+        if p.hub > 0.0 {
+            words(mut v, "hub", half - inner, half - inner, inner * 2.0, inner * 2.0, a.words("metric", p.of), font_of(face, p.hub * s, "center"), ink(p.hub_ink, ""))
         }
     }
 }
-
-priv fn short_amount(s: str) -> str { s.replace(" GB", "G").replace(" MB", "M").replace(" cores", "C") }
 
 priv fn draw_list(a: App, mut v: ui.View<Msg>) {
     let sk = a.skins[a.skin]
     let t = sk.theme
     let l = t.list
     let s = t.scale
-    let whole = total_of(a.slices)
     let sel = a.selected_slice()
     let w = l.w * s
     let h = l.row_h * s
     let pad = l.pad * s
     let face = face_for(sk, false, false)
+    let left = font_of(face, l.size * s, "left")
+    let right = font_of(face, l.size * s, "right")
+    let name_end = w - pad
+    for c in l.columns { name_end = std.num.min(name_end, (c.right - c.w) * s) }
     for i in 0..a.slices.len() {
         let on = if sel is .Some(k) { k == i } else { false }
         let color = if on { ink(l.active_ink, l.ink) } else { ink(l.ink, "") }
@@ -167,36 +190,35 @@ priv fn draw_list(a: App, mut v: ui.View<Msg>) {
             let x = pad
             if l.dots {
                 let d = l.size * s * 0.75
-                let dot = if on && !t.pie.active.is_empty() { ink(t.pie.active, "") } else { slice_ink(t, a.slices, i) }
+                let dot = if on && !t.slices.active.is_empty() { ink(t.slices.active, "") } else { slice_ink(a, i) }
                 place(mut v, "dot", x, (h - d) * 0.5, d, d) { mut v =>
                     let ds = v.style(ui.Style { bg: .Some(dot), radius: d * 0.5 })
                     v.rect("d", ui.Box { w: .Fixed { pt: d }, h: .Fixed { pt: d }, style: ds })
                 }
                 x += d + pad * 0.7
             }
-            let pw = l.percent_w * s
-            let aw = l.amount_w * s
-            let left = font_of(face, l.size * s, "left")
-            let right = font_of(face, l.size * s, "right")
-            let value = amount(a.slices[i].value, a.metric)
-            if l.short { value = short_amount(value) }
-            words(mut v, "name", x, 0.0, w - x - pw - aw - pad * 1.5, h, upper_if(l.upper, a.slices[i].name), left, color)
-            words(mut v, "pct", w - pad - aw - pw, 0.0, pw, h, percent(a.slices[i].value, whole), right, color.scale_alpha(if on { 1.0 } else { 0.75 }))
-            words(mut v, "amt", w - pad - aw, 0.0, aw, h, value, right, color)
+            words(mut v, "name", x, 0.0, name_end - x, h, upper_if(l.upper, a.slices[i].name), left, color)
+            for k in 0..l.columns.len() {
+                let c = l.columns[k]
+                let .Some(m) = metric_named(c.of) else { continue }
+                let value = a.slices[i].of(m)
+                let text = match c.show { "percent" => percent(value, total_of(a.slices, m)), "short" => amount_short(value, m), _ => amount(value, m) }
+                let tone = if on || c.show == "percent" { color } else { color.scale_alpha(0.7) }
+                words(mut v, "col$k", (c.right - c.w) * s, 0.0, c.w * s, h, text, right, tone)
+            }
         }
     }
 }
 
-priv fn draw_meter(a: App, mut v: ui.View<Msg>) {
-    let t = a.skins[a.skin].theme
-    let .Some(m) = t.meter else { return }
-    let s = t.scale
-    let total = a.snap.total(a.metric)
-    let full: f32 = if total == 0 { 0.0 } else { ui.clamp01((a.snap.used(a.metric).to_f64() / total.to_f64()).to_f32()) }
+priv fn draw_meter(a: App, m: Meter, n: u64, mut v: ui.View<Msg>) {
+    let .Some(of) = metric_named(m.of) else { return }
+    let s = a.skins[a.skin].theme.scale
+    let total = a.snap.total(of)
+    let full: f32 = if total == 0 { 0.0 } else { ui.clamp01((a.snap.used(of).to_f64() / total.to_f64()).to_f32()) }
     if m.kind == "arc" {
         let half = (m.r + m.size) * s
         let lit = (full * m.lights.to_f32() + 0.5).to_u64()
-        place(mut v, "meter", m.x * s - half, m.y * s - half, half * 2.0, half * 2.0) { mut v =>
+        place(mut v, "meter$n", m.x * s - half, m.y * s - half, half * 2.0, half * 2.0) { mut v =>
             v.canvas("lights", ui.Size { w: half * 2.0, h: half * 2.0 }) { mut c, _ =>
                 for i in 0..m.lights {
                     let (x, y) = direction(m.from + (m.to - m.from) * i.to_f32() / (m.lights - 1).to_f32())
@@ -209,7 +231,9 @@ priv fn draw_meter(a: App, mut v: ui.View<Msg>) {
         }
     } else {
         let w = std.num.max(m.w * s * full, m.h * s)
-        place(mut v, "meter", m.x * s, m.y * s, w, m.h * s) { mut v =>
+        place(mut v, "meter$n", m.x * s, m.y * s, m.w * s, m.h * s) { mut v =>
+            let track = v.style(ui.Style { bg: .Some(ink(m.off, "")), radius: m.r * s })
+            v.rect("track", ui.Box { w: .Fixed { pt: m.w * s }, h: .Fixed { pt: m.h * s }, style: track })
             let st = v.style(ui.Style { bg: .Some(ink(m.inks[0], "")), radius: m.r * s })
             v.rect("bar", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: m.h * s }, style: st })
         }
@@ -224,7 +248,7 @@ priv fn draw_button(a: App, b: Button, i: u64, mut v: ui.View<Msg>) {
     let h = b.h * s
     let off = act is .Kill && a.victim() is .None
     if off && b.hide_off { return }
-    let on = match act { .Ram => a.metric is .Ram, .Cpu => a.metric is .Cpu, .Freeze => a.frozen, _ => false }
+    let on = match act { .Ram => a.sort is .Ram, .Cpu => a.sort is .Cpu, .Freeze => a.frozen, _ => false }
     let label = b.label.clone()
     if act is .Kill {
         let caps = b.label == std.text.upper(b.label)
@@ -272,18 +296,13 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .Move => .Some(.Drag { dx: e.dx, dy: e.dy })
             _ => .None
         } }
-        draw_meter(a, mut v)
+        for i in 0..t.meters.len() { draw_meter(a, t.meters[i], i, mut v) }
         draw_list(a, mut v)
-        draw_pie(a, mut v)
+        for i in 0..t.pies.len() { draw_pie(a, t.pies[i], i, mut v) }
         for i in 0..t.labels.len() {
             let l = t.labels[i]
             let font = font_of(face_for(sk, l.bold, false), l.size * s, l.align)
-            let text = if l.show == "line" {
-                // Shorten the name, never the number.
-                let value = a.words("amount")
-                let room = l.w * s - v.measure_text(" $value", font)
-                "${fit(mut v, upper_if(l.upper, a.words("name")), font, room)} ${upper_if(l.upper, value)}"
-            } else { upper_if(l.upper, a.words(l.show)) }
+            let text = upper_if(l.upper, a.words(l.show, l.of))
             words(mut v, "label$i", l.x * s, l.y * s, l.w * s, l.h * s, text, font, ink(l.ink, ""))
         }
         for i in 0..t.buttons.len() { draw_button(a, t.buttons[i], i, mut v) }

@@ -4,14 +4,14 @@ namespace rampie
 
 pub const TAU: f32 = 6.2831855
 
-/// Where each slice starts and ends, in turns.
-pub fn spans(xs: Vec<Slice>) -> Vec<(f32, f32)> {
-    let whole = total_of(xs)
+/// Where each slice of the `m` pie starts and ends, in turns. An app that uses none has no width.
+pub fn spans(xs: Vec<Slice>, m: Metric) -> Vec<(f32, f32)> {
+    let whole = std.num.max(total_of(xs, m), 1)
     let out: Vec<(f32, f32)> = []
     let run: u64 = 0
     for x in xs {
         let a = run.to_f64() / whole.to_f64()
-        run += x.value
+        run += x.of(m)
         out.push((a.to_f32(), (run.to_f64() / whole.to_f64()).to_f32()))
     }
     out

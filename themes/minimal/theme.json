@@ -1,28 +1,45 @@
 {
   "name": "Minimal",
-  "width": 1400, "height": 700, "scale": 0.4,
+  "width": 1930, "height": 700, "scale": 0.4,
   "panel": { "bg": "#0d0d0f", "border": "#ffffff26", "radius": 28 },
-  "pie": {
-    "x": 360, "y": 392, "r": 262, "inner": 176, "pop": 10, "gap": 6, "gap_ink": "#0d0d0f",
-    "inks": ["#bcc3d0", "#8fa3b8", "#66758a", "#85998f", "#6d8078", "#978b87", "#75696b"],
-    "other": "#45464b", "active": "#ff6f5a", "size": 27, "ink": "#0d0d0f", "dark_ink": "#e4e4e7"
+  "slices": {
+    "inks": ["#bcc3d0", "#8fa3b8", "#66758a", "#85998f", "#6d8078", "#978b87"],
+    "other": "#45464b", "active": "#ff6f5a", "gap": 6, "gap_ink": "#0d0d0f", "pop": 10,
+    "ink": "#0d0d0f", "dark_ink": "#e4e4e7"
   },
+  "pies": [
+    { "of": "ram", "x": 266, "y": 360, "r": 216, "inner": 132, "size": 26 },
+    { "of": "cpu", "x": 746, "y": 360, "r": 216, "inner": 132, "size": 26 }
+  ],
   "list": {
-    "x": 710, "y": 118, "w": 650, "row_h": 68, "rows": 7, "size": 32, "pad": 26, "radius": 14,
-    "ink": "#f2f2f3", "active_bg": "#ffffff12", "dots": true, "percent_w": 90, "amount_w": 190
+    "x": 1010, "y": 156, "w": 880, "row_h": 62, "rows": 7, "size": 31, "pad": 22, "radius": 14,
+    "ink": "#f2f2f3", "active_bg": "#ffffff12", "dots": true,
+    "columns": [
+      { "of": "ram", "show": "percent", "right": 400, "w": 84 },
+      { "of": "ram", "show": "amount", "right": 550, "w": 140 },
+      { "of": "cpu", "show": "percent", "right": 680, "w": 84 },
+      { "of": "cpu", "show": "amount", "right": 858, "w": 172 }
+    ]
   },
   "labels": [
-    { "show": "name", "x": 222, "y": 268, "w": 276, "h": 44, "size": 32, "ink": "#f2f2f3", "bold": true },
-    { "show": "amount", "x": 212, "y": 314, "w": 296, "h": 68, "size": 54, "ink": "#ffffff", "bold": true },
-    { "show": "percent", "x": 222, "y": 384, "w": 276, "h": 40, "size": 28, "ink": "#a3a3a9" },
-    { "show": "usage", "x": 736, "y": 618, "w": 500, "h": 44, "size": 28, "ink": "#a3a3a9", "align": "left" }
+    { "show": "metric", "of": "ram", "x": 146, "y": 280, "w": 240, "h": 40, "size": 26, "ink": "#a3a3a9", "bold": true },
+    { "show": "amount", "of": "ram", "x": 141, "y": 324, "w": 250, "h": 60, "size": 44, "ink": "#ffffff", "bold": true },
+    { "show": "percent", "of": "ram", "x": 146, "y": 390, "w": 240, "h": 40, "size": 28, "ink": "#a3a3a9" },
+    { "show": "usage", "of": "ram", "x": 46, "y": 620, "w": 440, "h": 40, "size": 27, "ink": "#a3a3a9" },
+    { "show": "metric", "of": "cpu", "x": 626, "y": 280, "w": 240, "h": 40, "size": 26, "ink": "#a3a3a9", "bold": true },
+    { "show": "amount", "of": "cpu", "x": 621, "y": 324, "w": 250, "h": 60, "size": 44, "ink": "#ffffff", "bold": true },
+    { "show": "percent", "of": "cpu", "x": 626, "y": 390, "w": 240, "h": 40, "size": 28, "ink": "#a3a3a9" },
+    { "show": "usage", "of": "cpu", "x": 526, "y": 620, "w": 440, "h": 40, "size": 27, "ink": "#a3a3a9" },
+    { "show": "selected", "x": 1032, "y": 618, "w": 640, "h": 44, "size": 31, "ink": "#f2f2f3", "align": "left", "bold": true },
+    { "show": "metric", "of": "ram", "x": 1420, "y": 112, "w": 140, "h": 40, "size": 24, "ink": "#a3a3a9", "align": "right", "bold": true },
+    { "show": "metric", "of": "cpu", "x": 1728, "y": 112, "w": 140, "h": 40, "size": 24, "ink": "#a3a3a9", "align": "right", "bold": true }
   ],
   "buttons": [
-    { "act": "ram", "label": "RAM", "x": 40, "y": 32, "w": 120, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9", "bg": "#ffffff0b", "on_ink": "#ffffff", "on_bg": "#4a4a51" },
-    { "act": "cpu", "label": "CPU", "x": 166, "y": 32, "w": 120, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9", "bg": "#ffffff0b", "on_ink": "#ffffff", "on_bg": "#4a4a51" },
-    { "act": "kill", "label": "Kill", "x": 270, "y": 440, "w": 180, "h": 58, "size": 28, "radius": 12, "ink": "#0d0d0f", "bg": "#ff6f5a", "hide_off": true },
-    { "act": "freeze", "label": "Pause", "x": 1010, "y": 32, "w": 116, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9", "on_ink": "#ff6f5a" },
-    { "act": "next", "label": "Theme", "x": 1134, "y": 32, "w": 124, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9" },
-    { "act": "hide", "label": "Hide", "x": 1266, "y": 32, "w": 100, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9" }
+    { "act": "ram", "label": "Sort RAM", "x": 40, "y": 32, "w": 170, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9", "bg": "#ffffff0b", "on_ink": "#ffffff", "on_bg": "#4a4a51" },
+    { "act": "cpu", "label": "Sort CPU", "x": 216, "y": 32, "w": 170, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9", "bg": "#ffffff0b", "on_ink": "#ffffff", "on_bg": "#4a4a51" },
+    { "act": "kill", "label": "Kill", "x": 1708, "y": 611, "w": 160, "h": 58, "size": 28, "radius": 12, "ink": "#0d0d0f", "bg": "#ff6f5a", "hide_off": true },
+    { "act": "freeze", "label": "Pause", "x": 1534, "y": 32, "w": 116, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9", "on_ink": "#ff6f5a" },
+    { "act": "next", "label": "Theme", "x": 1658, "y": 32, "w": 124, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9" },
+    { "act": "hide", "label": "Hide", "x": 1790, "y": 32, "w": 100, "h": 54, "size": 26, "radius": 12, "ink": "#a3a3a9" }
   ]
 }

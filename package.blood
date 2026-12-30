@@ -12,8 +12,8 @@ Package {
         symbols: [
             "proc_listallpids", "proc_pid_rusage", "proc_pidpath", "mach_timebase_info", "mach_host_self",
             "host_statistics", "host_statistics64", "getpagesize", "getpid", "sysctl",
-            "rampie_ask_to_quit",
+            "rampie_ask_to_quit", "rampie_menu", "rampie_minimise", "rampie_is_minimised", "rampie_raise", "rampie_is_covered",
         ]
-        macos: Link { c_sources: ["native/quit.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+        macos: Link { c_sources: ["native/mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
     }
 }

@@ -3,7 +3,7 @@
 namespace rampie
 
 @derive(Copy, Eq, Show)
-pub enum Act { Ram, Cpu, Kill, Freeze, Next, Prev, Hide, Quit }
+pub enum Act { Ram, Cpu, Kill, Freeze, Next, Prev, Hide, Quit, Minimise, OnTop }
 
 pub fn act_named(s: str) -> Option<Act> {
     match s {
@@ -15,6 +15,8 @@ pub fn act_named(s: str) -> Option<Act> {
         "prev" => .Some(.Prev)
         "hide" => .Some(.Hide)
         "quit" => .Some(.Quit)
+        "minimise" => .Some(.Minimise)
+        "top" => .Some(.OnTop)
         _ => .None
     }
 }
@@ -28,6 +30,8 @@ pub enum Msg {
     Unpin
     Do(Act)
     Drag { dx: f32, dy: f32 }
+    /// A right click.
+    Menu
     Toggle
 }
 
@@ -38,6 +42,8 @@ pub enum Want {
     Move { dx: f32, dy: f32 }
     ThemeChanged
     Visible(bool)
+    Minimise
+    OnTop(bool)
     Quit
 }
 
@@ -76,6 +82,15 @@ pub struct App {
     pub next_due: u64 = 0
     pub frozen: bool = false
     pub visible: bool = true
+    /// In the Dock since `minimised_at`. Not `visible` meanwhile.
+    pub minimised: bool = false
+    pub minimised_at: u64 = 0
+    pub on_top: bool = true
+    /// The right button went down. The menu opens when it comes up: the menu would swallow the
+    /// release, and the window would go on following the pointer.
+    pub menu: bool = false
+    /// Completely behind other windows.
+    pub covered: bool = false
     pub kill: Kill = Kill.Idle
     pub now: u64 = 0
     pub wants: Vec<Want> = []
@@ -85,6 +100,8 @@ pub struct App {
 pub const DWELL_NS: u64 = 130_000_000
 /// How long an app gets to quit by itself before Force is offered.
 pub const GRACE_NS: u64 = 4_000_000_000
+/// How long a window takes to reach the Dock, at most.
+pub const DOCK_NS: u64 = 1_500_000_000
 
 /// Recomputes the slices after new readings, a new theme or a change of order.
 pub fn App.refresh(mut a: App) {
@@ -147,6 +164,15 @@ pub fn App.tick(mut a: App, now: u64) -> bool {
     changed
 }
 
+/// Called with whether the window is in the Dock. Clicking it there brings it back without telling
+/// us. macOS only reports a window as minimised once it has finished moving, so allow for that.
+pub fn App.dock_checked(mut a: App, there: bool) -> bool {
+    if !a.minimised || there || a.now < a.minimised_at + DOCK_NS { return false }
+    a.minimised = false
+    a.visible = true
+    true
+}
+
 /// Called with whether the asked app's processes are still running.
 pub fn App.kill_checked(mut a: App, running: bool) {
     let was = std.mem.replace(mut a.kill, Kill.Idle)
@@ -182,9 +208,17 @@ pub fn App.on(mut a: App, msg: Msg) {
             a.selected = .Some(a.slices[i].name.clone())
             a.next = .None
         }
+        .Unpin | .Drag { .. } if a.menu => {}
         .Unpin => { a.pinned = false; a.selected = .None; a.next = .None }
         .Drag { dx, dy } => a.wants.push(.Move { dx, dy })
-        .Toggle => { a.visible = !a.visible; a.wants.push(.Visible(a.visible)) }
+        .Toggle => {
+            // Hiding a window nobody can see would look like the shortcut did nothing.
+            a.visible = !a.visible || a.covered
+            a.minimised = false
+            a.covered = false
+            a.wants.push(.Visible(a.visible))
+        }
+        .Menu => a.menu = true
         .Do(act) => match act {
             .Ram => { a.sort = .Ram; a.refresh() }
             .Cpu => { a.sort = .Cpu; a.refresh() }
@@ -193,6 +227,8 @@ pub fn App.on(mut a: App, msg: Msg) {
             .Prev => turn_skin(mut a, a.skins.len() - 1)
             .Hide => { a.visible = false; a.wants.push(.Visible(false)) }
             .Quit => a.wants.push(.Quit)
+            .Minimise => { a.visible = false; a.minimised = true; a.minimised_at = a.now; a.wants.push(.Minimise) }
+            .OnTop => { a.on_top = !a.on_top; a.wants.push(.OnTop(a.on_top)) }
             .Kill => press_kill(mut a)
         }
     }

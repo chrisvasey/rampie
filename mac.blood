@@ -27,6 +27,11 @@ pub shareable extern service MacSys {
     priv fn own_pid() -> i32 = "getpid"
     priv fn sysctl(mut mib: [i32], mut out: WordBuf, mut len: u64, newp: u64, newlen: u64) -> i32 = "sysctl"
     priv fn ask_to_quit(pid: i32) -> i32 = "rampie_ask_to_quit"
+    priv fn menu(on_top: i32) -> i32 = "rampie_menu"
+    priv fn minimise() -> i32 = "rampie_minimise"
+    priv fn is_minimised() -> i32 = "rampie_is_minimised"
+    priv fn raise() = "rampie_raise"
+    priv fn is_covered() -> i32 = "rampie_is_covered"
 }
 
 /// Facts that don't change while the overlay runs, and the paths already looked up.
@@ -152,3 +157,14 @@ pub fn force_quit(ts: Vec<Target>) -> bool needs { MacSys, std.sys.Process } {
     for t in ts { if send(t, 9) { sent = true } }
     sent
 }
+
+/// Shows the right-click menu and waits for a choice.
+pub fn choose(on_top: bool) -> Option<Act> needs { MacSys } {
+    match MacSys.menu(if on_top { 1 } else { 0 }) { 1 => .Some(.OnTop), 2 => .Some(.Minimise), 3 => .Some(.Quit), _ => .None }
+}
+
+pub fn minimise() needs { MacSys } { let _ = MacSys.minimise() }
+pub fn is_minimised() -> bool needs { MacSys } { MacSys.is_minimised() == 1 }
+/// Brings the overlay back from the Dock, or from behind other windows.
+pub fn bring_forward() needs { MacSys } { MacSys.raise() }
+pub fn is_covered() -> bool needs { MacSys } { MacSys.is_covered() == 1 }

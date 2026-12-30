@@ -148,6 +148,41 @@ test "an app that quits is deselected" {
     assert a.selected is .None && !a.pinned
 }
 
+test "a right press neither moves the overlay nor changes the selection" {
+    let a = test_app()
+    a.on(.Pick(0))
+    a.on(.Menu)
+    a.on(.Unpin)
+    a.on(.Drag { dx: 5.0, dy: 5.0 })
+    assert a.menu && a.wants.is_empty()
+    assert a.selected == .Some("Google Chrome") && a.pinned
+}
+
+test "a minimised overlay comes back from the Dock or the shortcut" {
+    let a = test_app()
+    a.on(.Do(.Minimise))
+    assert !a.visible && a.wants[0] is .Minimise
+    // Still on its way to the Dock.
+    assert !a.dock_checked(false) && a.minimised
+    let _ = a.tick(DOCK_NS)
+    assert !a.dock_checked(true)
+    assert a.dock_checked(false) && a.visible && !a.minimised
+    a.on(.Do(.Minimise))
+    a.on(.Toggle)
+    assert a.visible && !a.minimised
+}
+
+test "the shortcut raises an overlay that is behind other windows" {
+    let a = test_app()
+    a.on(.Do(.OnTop))
+    assert !a.on_top
+    a.covered = true
+    a.on(.Toggle)
+    assert a.visible
+    a.on(.Toggle)
+    assert !a.visible
+}
+
 test "shortcuts parse, and need a modifier" {
     assert shortcut("cmd+opt+m") == .Some((46, ui.Mods { cmd: true, opt: true }))
     assert shortcut("Ctrl+Shift+R") == .Some((15, ui.Mods { ctrl: true, shift: true }))

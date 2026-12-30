@@ -105,7 +105,7 @@ pub struct Label {
     pub upper: bool = false
 }
 
-/// `act` is `ram` or `cpu` (sort by it), `kill`, `freeze`, `next`, `prev`, `hide` or `quit`.
+/// `act` is `ram` or `cpu` (sort by it), `kill`, `freeze`, `next`, `prev`, `hide`, `minimise`, `top` (stay on top) or `quit`.
 @derive(std.Json)
 pub struct Button {
     pub act: str

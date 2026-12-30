@@ -307,4 +307,5 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         }
         for i in 0..t.buttons.len() { draw_button(a, t.buttons[i], i, mut v) }
     }
+    v.on_right_click(.Menu)
 }

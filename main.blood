@@ -10,6 +10,8 @@ pub struct Config {
     pub shortcut: str = "cmd+opt+m"
     /// Seconds between readings.
     pub every: f32 = 2.0
+    /// Keeps the overlay above other windows.
+    pub on_top: bool = true
 }
 
 /// Reads `cmd+opt+m` as a macOS key code and modifiers.
@@ -129,7 +131,8 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
     load_skins(themes_dir(), mut sh, mut skins)
     load_skins("$home/.config/rampie/themes", mut sh, mut skins)
     if skins.is_empty() { say("no themes found"); return 2 }
-    let a = App { skin: find_skin(skins, config.theme), skins: move skins }
+    let a = App { skin: find_skin(skins, config.theme), skins: move skins, on_top: config.on_top }
+    if !a.on_top { let _ = sh.set_window_level(.Normal) }
     let (code, mods) = shortcut(config.shortcut) ?? (46, ui.Mods { cmd: true, opt: true })
     if !sh.register_hotkey(HOTKEY, code, mods) { say("another app is using ${config.shortcut}; set a different \"shortcut\" in $config_path") }
 
@@ -158,12 +161,27 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
         if !open { return 0 }
         let now = std.sys.Clock.now()
         if a.tick(now) { w.invalidate() }
+        if a.minimised && a.dock_checked(is_minimised()) { due = now; w.invalidate() }
+        a.covered = a.visible && !a.on_top && is_covered()
+        if a.menu && !w.is_dragging() {
+            a.menu = false
+            if choose(a.on_top) is .Some(act) { a.on(.Do(act)) }
+        }
         let wants = std.mem.replace(mut a.wants, [])
         for want in wants {
             w.invalidate()
             match want {
                 .Quit => return 0
-                .Visible(on) => { sh.set_visible(on); if on { due = now } }
+                .Visible(on) => {
+                    sh.set_visible(on)
+                    if on { bring_forward(); due = now }
+                }
+                .Minimise => minimise()
+                .OnTop(on) => {
+                    let _ = sh.set_window_level(if on { .Floating } else { .Normal })
+                    config.on_top = on
+                    write_config(config_path, config)
+                }
                 .Move { dx, dy } => if sh.panel_origin() is .Some((x, y)) { let _ = sh.set_panel_origin(x + dx, y - dy) }
                 .ThemeChanged => {
                     let (nw, nh) = size_of(a)

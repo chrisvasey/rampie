@@ -2,6 +2,9 @@
 
 See which apps are using your Mac's memory and CPU, and stop the ones you don't want. Rampie is a small overlay you bring up with a shortcut, with one pie for memory, one for CPU, and themes inspired by old music player skins.
 
+> [!NOTE]
+> I built Rampie and its themes for myself, to try out the [Blood](https://github.com/anomalyco/blood) programming language.
+
 ![The Minimal theme: a RAM pie and a CPU pie beside a list of apps, with Xcode selected and a Kill button](docs/minimal.png)
 
 The pictures of the themes use made-up numbers.

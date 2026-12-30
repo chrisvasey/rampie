@@ -2,7 +2,7 @@ namespace rampie
 
 priv fn test_app() -> App {
     let t = Theme {
-        name: "T", width: 1000.0, height: 500.0, scale: 0.5,
+        width: 1000.0, height: 500.0, scale: 0.5,
         slices: Look { inks: ["#ffffff"], other: "#333333" }
         pies: [Pie { of: "ram", x: 250.0, y: 250.0, r: 200.0, inner: 120.0 }, Pie { of: "cpu", x: 700.0, y: 400.0, r: 80.0 }]
         list: List { x: 500.0, y: 0.0, w: 400.0, row_h: 50.0, rows: 5, columns: [Column { of: "ram", show: "percent", right: 390.0, w: 80.0 }] }
@@ -117,6 +117,48 @@ test "force is only offered after an app has ignored a request to quit" {
     assert a.wants.len() == 2 && a.wants[1] is .ForceQuit(_)
 }
 
+test "a stubborn app that quits and is reopened is asked nicely again" {
+    let a = test_app()
+    a.on(.Pick(0))
+    a.on(.Do(.Kill))
+    let _ = a.tick(GRACE_NS)
+    a.kill_checked(true)
+    a.refresh()
+    assert a.stubborn()
+    a.snap.groups[0].targets = [Target { pid: 5, start: 2, main: true }]
+    a.refresh()
+    assert !a.stubborn()
+    a.on(.Do(.Kill))
+    assert a.wants[1] is .AskToQuit(_)
+}
+
+test "the menu switches straight to a theme" {
+    let a = test_app()
+    for id in ["b", "c"] { let x = test_app(); let sk = x.skins.pop()?; sk.id = id.clone(); a.skins.push(move sk) }
+    a.on(.Theme(2))
+    assert a.skin == 2 && a.wants.len() == 1 && a.wants[0] is .ThemeChanged
+    // Choosing the current one, or one that isn't there, does nothing.
+    a.on(.Theme(2))
+    a.on(.Theme(9))
+    assert a.skin == 2 && a.wants.len() == 1
+    a.on(.Do(.Next))
+    assert a.skin == 0
+    a.on(.Do(.Prev))
+    assert a.skin == 2
+    assert a.skins[2].title() == "c"
+    a.skins[2].theme.name = "Sea"
+    assert a.skins[2].title() == "Sea"
+}
+
+test "themes never share a font slot" {
+    let xs: Vec<Skin> = []
+    assert free_face(xs) == ui.FACE_USER
+    for _i in 0..3u64 { let a = test_app(); let sk = a.skins.pop()?; sk.face = free_face(xs); xs.push(move sk) }
+    // The second is replaced, then another is added.
+    xs[1].face = free_face(xs)
+    assert free_face(xs) == ui.FACE_USER + 4
+}
+
 test "force for one app never carries over to another" {
     let a = test_app()
     a.on(.Pick(0))
@@ -199,6 +241,9 @@ test "a theme with a mistake says what is wrong" {
     assert a.skins[0].theme.problem() is .None
     a.skins[0].theme.slices.other = "blue"
     assert a.skins[0].theme.problem() is .Some(_)
+    let b = test_app()
+    b.skins[0].theme.buttons[0].act = "kil"
+    assert b.skins[0].theme.problem() is .Some(_)
 }
 
 test "asking and forcing act on real processes, and never on a reused pid" {

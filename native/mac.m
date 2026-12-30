@@ -18,21 +18,33 @@ int32_t rampie_ask_to_quit(int32_t pid) {
 - (void)pick:(NSMenuItem *)item { self.tag = item.tag; }
 @end
 
-// Shows the menu at the pointer and waits. 0: dismissed, 1: stay on top, 2: minimise, 3: quit.
-int32_t rampie_menu(int32_t on_top) {
+static NSMenuItem *add(NSMenu *menu, NSString *title, NSInteger tag, BOOL on, id target) {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:@selector(pick:) keyEquivalent:@""];
+    item.target = target;
+    item.tag = tag;
+    item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
+    [menu addItem:item];
+    return item;
+}
+
+// Shows the menu at the pointer and waits. `themes` is their names, one to a line.
+// 0: dismissed, 1: stay on top, 2: minimise, 3: quit, 100 and up: that theme.
+int32_t rampie_menu(int32_t on_top, const uint8_t *themes, int32_t len, int32_t theme) {
     @autoreleasepool {
         RampiePick *target = [RampiePick new];
         NSMenu *menu = [NSMenu new];
-        menu.autoenablesItems = NO;
-        NSArray<NSString *> *titles = @[ @"Stay on Top", @"Minimise", @"Quit Rampie" ];
-        for (NSUInteger i = 0; i < titles.count; i++) {
-            if (i == 2) [menu addItem:NSMenuItem.separatorItem];
-            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:titles[i] action:@selector(pick:) keyEquivalent:@""];
-            item.target = target;
-            item.tag = (NSInteger)i + 1;
-            if (i == 0 && on_top) item.state = NSControlStateValueOn;
-            [menu addItem:item];
+        add(menu, @"Stay on Top", 1, on_top != 0, target);
+        NSMenu *sub = [NSMenu new];
+        NSString *names = [[NSString alloc] initWithBytes:themes length:(NSUInteger)len encoding:NSUTF8StringEncoding];
+        NSInteger n = 0;
+        for (NSString *name in [names componentsSeparatedByString:@"\n"]) {
+            add(sub, name, 100 + n, n == theme, target);
+            n++;
         }
+        add(menu, @"Theme", 0, NO, target).submenu = sub;
+        add(menu, @"Minimise", 2, NO, target);
+        [menu addItem:NSMenuItem.separatorItem];
+        add(menu, @"Quit Rampie", 3, NO, target);
         [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
         return (int32_t)target.tag;
     }

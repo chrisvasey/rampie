@@ -27,7 +27,7 @@ pub shareable extern service MacSys {
     priv fn own_pid() -> i32 = "getpid"
     priv fn sysctl(mut mib: [i32], mut out: WordBuf, mut len: u64, newp: u64, newlen: u64) -> i32 = "sysctl"
     priv fn ask_to_quit(pid: i32) -> i32 = "rampie_ask_to_quit"
-    priv fn menu(on_top: i32) -> i32 = "rampie_menu"
+    priv fn menu(on_top: i32, @ptr themes: [u8], len: i32, theme: i32) -> i32 = "rampie_menu"
     priv fn minimise() -> i32 = "rampie_minimise"
     priv fn is_minimised() -> i32 = "rampie_is_minimised"
     priv fn raise() = "rampie_raise"
@@ -128,10 +128,16 @@ pub fn alive(t: Target) -> bool needs { MacSys } {
 
 /// Whether the app itself is still running, ignoring helpers that take a moment to follow it.
 pub fn still_running(ts: Vec<Target>) -> bool needs { MacSys } {
-    let any_main = false
-    for t in ts { if t.main { any_main = true } }
-    for t in ts { if (t.main || !any_main) && alive(t) { return true } }
+    for t in leaders(ts) { if alive(t) { return true } }
     false
+}
+
+/// The app itself, or every process when none of them is one.
+priv fn leaders(ts: Vec<Target>) -> Vec<Target> {
+    let any = ts.any({ t => t.main })
+    let out: Vec<Target> = []
+    for t in ts { if t.main || !any { out.push(t) } }
+    out
 }
 
 priv fn send(t: Target, sig: i32) -> bool needs { MacSys, std.sys.Process } {
@@ -142,11 +148,9 @@ priv fn send(t: Target, sig: i32) -> bool needs { MacSys, std.sys.Process } {
 /// Asks an app to quit so it can save first; its helpers follow it. Anything that isn't an app
 /// gets SIGTERM. Returns whether anything was asked.
 pub fn ask_to_quit(ts: Vec<Target>) -> bool needs { MacSys, std.sys.Process } {
-    let any_main = false
-    for t in ts { if t.main { any_main = true } }
     let asked = false
-    for t in ts {
-        if any_main && !t.main || !alive(t) { continue }
+    for t in leaders(ts) {
+        if !alive(t) { continue }
         if MacSys.ask_to_quit(t.pid) == 1 || send(t, 15) { asked = true }
     }
     asked
@@ -159,8 +163,16 @@ pub fn force_quit(ts: Vec<Target>) -> bool needs { MacSys, std.sys.Process } {
 }
 
 /// Shows the right-click menu and waits for a choice.
-pub fn choose(on_top: bool) -> Option<Act> needs { MacSys } {
-    match MacSys.menu(if on_top { 1 } else { 0 }) { 1 => .Some(.OnTop), 2 => .Some(.Minimise), 3 => .Some(.Quit), _ => .None }
+pub fn choose(a: App) -> Option<Msg> needs { MacSys } {
+    let names = ""
+    for i in 0..a.skins.len() { names = if i == 0 { a.skins[i].title() } else { "$names\n${a.skins[i].title()}" } }
+    let bytes = std.bytes.of_str(names)
+    match MacSys.menu(if a.on_top { 1 } else { 0 }, bytes.view_of(), bytes.len().to_i32(), a.skin.to_i32()) {
+        1 => .Some(.Do(.OnTop))
+        2 => .Some(.Do(.Minimise))
+        3 => .Some(.Do(.Quit))
+        n => if n >= 100 { .Some(.Theme((n - 100).to_u64())) } else { .None }
+    }
 }
 
 pub fn minimise() needs { MacSys } { let _ = MacSys.minimise() }

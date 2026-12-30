@@ -3,7 +3,7 @@
 # ///
 """Turns skin art on a flat green background into a PNG with a transparent one.
 
-    uv run tools/cutout.py design/shells/knine-shell.png themes/knine/shell.png
+    uv run tools/cutout.py art/knine-shell.png themes/knine/shell.png
 """
 import sys
 import numpy as np

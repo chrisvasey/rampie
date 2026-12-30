@@ -35,7 +35,6 @@ test "groups add up and CPU is the change between readings" {
     assert s.cpu_used == 1000
     let xs = slices(s, .Ram, 6)
     assert xs.len() == 2 && xs[1].rest && xs[1].ram == 700 && xs[1].cpu == 250
-    assert !xs[1].killable
 }
 
 test "a reused pid does not inherit CPU time" {

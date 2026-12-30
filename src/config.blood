@@ -1,0 +1,56 @@
+/// The settings file, `~/.config/rampie/config.json`.
+namespace rampie
+
+@derive(std.Json)
+pub struct Config {
+    pub theme: str = "minimal"
+    /// For example `cmd+opt+m`.
+    pub shortcut: str = "cmd+opt+m"
+    /// Seconds between readings.
+    pub every: f32 = 2.0
+    /// Keeps the overlay above other windows.
+    pub on_top: bool = true
+}
+
+/// Reads `cmd+opt+m` as a macOS key code and modifiers.
+pub fn shortcut(s: str) -> Option<(u32, ui.Mods)> {
+    let mods = ui.Mods {}
+    let code: Option<u32> = .None
+    for p in std.text.lower(s).split("+") {
+        match p.trim() {
+            "cmd" => mods.cmd = true
+            "opt" | "alt" => mods.opt = true
+            "ctrl" => mods.ctrl = true
+            "shift" => mods.shift = true
+            other => {
+                let names = "a s d f h g z x c v ? b q w e r y t 1 2 3 4 6 5 = 9 7 - 8 0 ] o u [ i p ? l j ' k ; ? , / n m . ? space `".split(" ")
+                let found = false
+                for i in 0..names.len() { if other != "?" && names[i] == other { code = .Some(i.to_u32()); found = true } }
+                if !found { return .None }
+            }
+        }
+    }
+    // Without a modifier it would swallow an ordinary key everywhere.
+    if !(mods.cmd || mods.opt || mods.ctrl) { return .None }
+    .Some((code?, mods))
+}
+
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+pub fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("rampie: $s") }
+
+/// `.None` when the file is there but can't be used, so that nobody's typo gets overwritten.
+pub fn read_config(path: str) -> Option<Config> needs { std.sys.Fs, std.sys.Stdio } {
+    if !is_there(path) { return .Some(Config {}) }
+    try { .Some(std.json.decode<Config>(std.sys.Fs.read_text(path)?)?) } catch {
+        std.json.Bad { field, expected, .. } => { say("ignoring $path until it is fixed: ${field ?? "it"} should be $expected"); .None }
+        _ => { say("ignoring $path until it is fixed: can't read it"); .None }
+    }
+}
+
+pub fn write_config(path: str, c: Config) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.sys.write_text(path, "${std.json.format_pretty(std.json.encode(c))?}\n")?
+    } catch { _ => say("couldn't save $path") }
+}

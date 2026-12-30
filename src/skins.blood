@@ -1,0 +1,70 @@
+/// Finds themes on disk and loads their pictures and fonts.
+namespace rampie
+
+pub struct Skin {
+    pub id: str
+    pub theme: Theme
+    pub art: ui.ImageId = ui.ImageId.none()
+    pub face: u8 = ui.FACE_REGULAR
+}
+
+/// What the menu calls it, on one line.
+pub fn Skin.title(sk: Skin) -> str { if sk.theme.name.is_empty() { sk.id.clone() } else { sk.theme.name.replace("\n", " ") } }
+
+pub fn themes_dir() -> str needs { MacSys, std.sys.Fs } {
+    // Inside Rampie.app the themes sit in Resources; in the project they are in `themes`.
+    let exe = own_path()
+    let dir = std.path.parent(exe) ?? "."
+    let bundled = std.path.normalize("$dir/../Resources/themes")
+    if is_there(bundled) { bundled } else { std.path.normalize("$dir/../themes") }
+}
+
+/// Loads every theme folder in `dir`. A folder with the id of one already loaded replaces it.
+pub fn load_skins(dir: str, mut sh: ui.Window, mut skins: Vec<Skin>) needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    if !is_there(dir) { return }
+    let names: Vec<str> = []
+    try { for e in std.sys.Fs.list(dir)? { names.push("${e.name}") } } catch { _ => return }
+    names.sort()
+    for id in names {
+        let file = "$dir/$id/theme.json"
+        if !is_there(file) { continue }
+        let loaded: Option<Theme> = try { .Some(std.json.decode<Theme>(std.sys.Fs.read_text(file)?)?) } catch {
+            std.json.Bad { field, expected, .. } => { say("skipping $file: ${field ?? "it"} should be $expected"); .None }
+            _ => { say("skipping $file: can't read it"); .None }
+        }
+        let .Some(theme) = move loaded else { continue }
+        if theme.problem() is .Some(why) { say("skipping $file: $why"); continue }
+        let sk = Skin { id: id.clone(), theme: move theme }
+        if !sk.theme.art.is_empty() {
+            sk.art = load_art("$dir/$id/${sk.theme.art}", mut sh)
+            if sk.art.is_none() { say("skipping $file: can't load ${sk.theme.art}"); continue }
+        }
+        if !sk.theme.font.is_empty() {
+            let face = free_face(skins)
+            if sh.font(face, "$dir/$id/${sk.theme.font}", 3) { sk.face = face } else { say("$id: can't load ${sk.theme.font}") }
+        }
+        let same: Option<u64> = .None
+        for i in 0..skins.len() { if skins[i].id == id { same = .Some(i) } }
+        if same is .Some(i) { skins[i] = move sk } else { skins.push(move sk) }
+    }
+}
+
+priv fn load_art(path: str, mut sh: ui.Window) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let none = ui.ImageId.none()
+    let bytes: Vec<u8> = try { std.sys.Fs.read(path)? } catch { _ => return none }
+    let img = try { image.decode(bytes, image.Caps {})? } catch { _ => return none }
+    sh.upload_image(img.pixels, img.w.to_u64(), img.h.to_u64())
+}
+
+/// A font slot no loaded theme uses. A theme that replaced another has a later slot than its place
+/// in the list suggests.
+pub fn free_face(skins: Vec<Skin>) -> u8 {
+    let face = ui.FACE_USER
+    for sk in skins { if sk.face >= face { face = sk.face + 1 } }
+    face
+}
+
+pub fn find_skin(skins: Vec<Skin>, id: str) -> u64 {
+    for i in 0..skins.len() { if skins[i].id == id { return i } }
+    0
+}

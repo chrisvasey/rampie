@@ -4,7 +4,8 @@ namespace rampie
 
 @derive(std.Json)
 pub struct Theme {
-    pub name: str
+    /// Shown in the menu. Empty uses the folder's name.
+    pub name: str = ""
     pub width: f32
     pub height: f32
     pub scale: f32 = 0.4
@@ -182,6 +183,7 @@ pub fn Theme.problem(t: Theme) -> Option<str> {
     let ofs: Vec<str> = []
     for p in t.pies {
         if !(p.r > 0.0) || p.inner < 0.0 || p.inner >= p.r { return .Some("a pie's r must be above 0 and above its inner") }
+        if p.hub > 0.0 && p.inner == 0.0 { return .Some("a pie with a hub needs an inner to put it in") }
         ofs.push(p.of.clone())
     }
     for c in t.list.columns {
@@ -196,6 +198,7 @@ pub fn Theme.problem(t: Theme) -> Option<str> {
     }
     for m in t.meters {
         ofs.push(m.of.clone())
+        if m.kind != "arc" && m.kind != "bar" { return .Some("a meter's kind must be arc or bar, not \"${m.kind}\"") }
         if m.inks.is_empty() || m.lights < 2 || m.lights > 100 { return .Some("a meter needs inks and 2 to 100 lights") }
     }
     for x in ofs { if metric_named(x) is .None { return .Some("\"of\" must be ram or cpu, not \"$x\"") } }
@@ -206,6 +209,7 @@ pub fn Theme.problem(t: Theme) -> Option<str> {
     for x in t.slices.inks { inks.push(x.clone()) }
     for x in t.labels { inks.push(x.ink.clone()) }
     for b in t.buttons {
+        if act_named(b.act) is .None { return .Some("a button can't do \"${b.act}\"") }
         inks.push(b.ink.clone())
         inks.push(b.bg.clone())
         inks.push(b.on_ink.clone())

@@ -29,6 +29,8 @@ pub enum Msg {
     Pick(u64)
     Unpin
     Do(Act)
+    /// Switch to this theme.
+    Theme(u64)
     Drag { dx: f32, dy: f32 }
     /// A right click.
     Menu
@@ -55,13 +57,6 @@ pub enum Kill {
     Asked { name: str, targets: Vec<Target>, due: u64 }
     /// Still running: the next press forces it.
     Stubborn { name: str, targets: Vec<Target> }
-}
-
-pub struct Skin {
-    pub id: str
-    pub theme: Theme
-    pub art: ui.ImageId = ui.ImageId.none()
-    pub face: u8 = ui.FACE_REGULAR
 }
 
 pub struct App {
@@ -96,6 +91,8 @@ pub struct App {
     pub wants: Vec<Want> = []
 }
 
+pub const HOTKEY: u32 = 1
+
 /// How long the pointer must rest on another slice before it takes over the selection.
 pub const DWELL_NS: u64 = 130_000_000
 /// How long an app gets to quit by itself before Force is offered.
@@ -123,6 +120,14 @@ pub fn App.refresh(mut a: App) {
         let here = name == "Other" || a.snap.find(name) is .Some(_)
         if !here { a.selected = .None; a.pinned = false }
     }
+    // Once a stubborn app has gone, a new copy of it gets asked nicely again.
+    if a.kill is .Stubborn { targets, .. } && !a.snap.has_any(targets) { a.kill = .Idle }
+}
+
+/// The window size for the current theme, in points.
+pub fn App.size(a: App) -> (f32, f32) {
+    let t = a.skins[a.skin].theme
+    (std.f32.round(t.width * t.scale), std.f32.round(t.height * t.scale))
 }
 
 pub fn App.hue(a: App, name: str) -> Option<u64> {
@@ -144,24 +149,19 @@ pub fn App.victim(a: App) -> Option<u64> {
 }
 
 pub fn App.stubborn(a: App) -> bool {
-    if a.kill is .Stubborn { name, .. } && a.selected is .Some(s) { s == name } else { false }
+    a.kill is .Stubborn { name, .. } && a.selected is .Some(s) && s == name
 }
 
 pub fn App.waiting(a: App) -> bool {
-    if a.kill is .Asked { name, .. } && a.selected is .Some(s) { s == name } else { false }
+    a.kill is .Asked { name, .. } && a.selected is .Some(s) && s == name
 }
 
-/// Advances the clock: settles a hover, or offers Force once an app has had time to quit.
-/// Returns whether anything on screen changed.
+/// Advances the clock and settles a hover. Returns whether anything on screen changed.
 pub fn App.tick(mut a: App, now: u64) -> bool {
     a.now = now
-    let changed = false
-    if a.next is .Some(name) && now >= a.next_due {
-        a.selected = .Some(name.clone())
-        a.next = .None
-        changed = true
-    }
-    changed
+    if a.next is .None || now < a.next_due { return false }
+    a.selected = std.mem.replace(mut a.next, .None)
+    true
 }
 
 /// Called with whether the window is in the Dock. Clicking it there brings it back without telling
@@ -182,8 +182,9 @@ pub fn App.kill_checked(mut a: App, running: bool) {
     }
 }
 
-priv fn turn_skin(mut a: App, by: u64) {
-    a.skin = (a.skin + by) % a.skins.len()
+priv fn wear(mut a: App, skin: u64) {
+    if skin == a.skin || skin >= a.skins.len() { return }
+    a.skin = skin
     a.next = .None
     a.wants.push(.ThemeChanged)
     a.refresh()
@@ -203,7 +204,7 @@ pub fn App.on(mut a: App, msg: Msg) {
         .Away => a.next = .None
         .Pick(i) => {
             if i >= a.slices.len() { return }
-            let same = if a.selected is .Some(s) { s == a.slices[i].name } else { false }
+            let same = a.selected_slice() == .Some(i)
             a.pinned = !(same && a.pinned)
             a.selected = .Some(a.slices[i].name.clone())
             a.next = .None
@@ -219,12 +220,13 @@ pub fn App.on(mut a: App, msg: Msg) {
             a.wants.push(.Visible(a.visible))
         }
         .Menu => a.menu = true
+        .Theme(i) => wear(mut a, i)
         .Do(act) => match act {
             .Ram => { a.sort = .Ram; a.refresh() }
             .Cpu => { a.sort = .Cpu; a.refresh() }
             .Freeze => a.frozen = !a.frozen
-            .Next => turn_skin(mut a, 1)
-            .Prev => turn_skin(mut a, a.skins.len() - 1)
+            .Next => wear(mut a, (a.skin + 1) % a.skins.len())
+            .Prev => wear(mut a, (a.skin + a.skins.len() - 1) % a.skins.len())
             .Hide => { a.visible = false; a.wants.push(.Visible(false)) }
             .Quit => a.wants.push(.Quit)
             .Minimise => { a.visible = false; a.minimised = true; a.minimised_at = a.now; a.wants.push(.Minimise) }

@@ -45,8 +45,6 @@ pub struct Slice {
     pub name: str
     pub ram: u64 = 0
     pub cpu: u64 = 0
-    pub count: u64 = 0
-    pub killable: bool = false
     pub rest: bool = false
 }
 
@@ -133,6 +131,12 @@ pub fn Snapshot.find(s: Snapshot, name: str) -> Option<u64> {
     .None
 }
 
+/// Whether any of `ts` was still running at the time.
+pub fn Snapshot.has_any(s: Snapshot, ts: Vec<Target>) -> bool {
+    for g in s.groups { for x in g.targets { for t in ts { if x == t { return true } } } }
+    false
+}
+
 /// The apps that take the biggest share of either memory or CPU, ordered by `sort`, then "Other" for
 /// everything else. "Other" includes use that macOS reports for the machine but not for any process
 /// we may read.
@@ -155,7 +159,7 @@ pub fn slices(s: Snapshot, sort: Metric, rows: u64) -> Vec<Slice> {
         let g = s.groups[i]
         ram -= g.mem
         cpu -= g.cpu
-        out.push(Slice { name: g.name.clone(), ram: g.mem, cpu: g.cpu, count: g.targets.len(), killable: g.killable })
+        out.push(Slice { name: g.name.clone(), ram: g.mem, cpu: g.cpu })
     }
     out.sort_by { a, b =>
         let (x, y) = (a.of(sort), b.of(sort))
@@ -167,6 +171,7 @@ pub fn slices(s: Snapshot, sort: Metric, rows: u64) -> Vec<Slice> {
 
 priv fn share_of(value: u64, whole: u64) -> f64 { if whole == 0 { 0.0 } else { value.to_f64() / whole.to_f64() } }
 
+pub fn Group.of(g: Group, m: Metric) -> u64 { match m { .Ram => g.mem, .Cpu => g.cpu } }
 pub fn Slice.of(x: Slice, m: Metric) -> u64 { match m { .Ram => x.ram, .Cpu => x.cpu } }
 
 pub fn total_of(xs: Vec<Slice>, m: Metric) -> u64 {

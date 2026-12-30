@@ -1,0 +1,41 @@
+/// Draws a theme to a file, with made-up numbers.
+namespace rampie
+
+/// `--picture THEME OUT.png [ram|cpu] [NAME]` draws one frame with made-up numbers, for checking a
+/// theme without opening a window. `cpu` orders the list by CPU, and NAME selects an app.
+pub fn picture(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, MacSys, ui.WindowHost } {
+    let sh = ui.Window.open(800.0, 600.0, "Rampie", ui.tokens.Theme.Dark, .Headless {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let skins: Vec<Skin> = []
+    load_skins(themes_dir(), mut sh, mut skins)
+    if skins.is_empty() { return 2 }
+    let a = App { skin: find_skin(skins, args[1]), skins: move skins, snap: sample() }
+    if args.len() > 3 && args[3] == "cpu" { a.sort = .Cpu }
+    if args.len() > 4 { a.selected = .Some(args[4].clone()) }
+    a.refresh()
+    let (pw, ph) = a.size()
+    sh.set_logical_size(pw.to_u32(), ph.to_u32())
+    let w = ui.Scene.open<Msg>(256, pw, ph)
+    for _i in 0..3u64 {
+        w.invalidate()
+        let kind = w.step_host_with(a, mut sh, draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+    }
+    if sh.screenshot(args[2]) { 0 } else { 1 }
+}
+
+priv fn made_up(name: str, tenths: u64, cpu: u64, n: u64) -> Group {
+    let ts: Vec<Target> = []
+    // Every app has a different `cpu`, so this keeps their pids apart, and beyond any real one.
+    let first = 1_000_000 + cpu.to_i32() * 100
+    for i in 0..n { ts.push(Target { pid: first + i.to_i32(), start: 1, main: i == 0 }) }
+    Group { name: name.clone(), mem: 1073741824 * tenths / 10, cpu, targets: ts }
+}
+
+pub fn sample() -> Snapshot {
+    let gb: u64 = 1073741824
+    let groups: Vec<Group> = [made_up("Google Chrome", 82, 1240, 27), made_up("Xcode", 54, 2100, 4), made_up("Docker", 41, 610, 6),
+        made_up("Slack", 19, 90, 8), made_up("Figma", 16, 340, 5), made_up("Spotify", 9, 60, 7), made_up("node", 6, 420, 3), made_up("Notes", 3, 4, 1)]
+    Snapshot { groups, mem_used: gb * 260 / 10, mem_total: gb * 36, cpu_used: 5200, cpu_total: 12000 }
+}

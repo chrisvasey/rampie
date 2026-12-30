@@ -33,7 +33,7 @@ test "groups add up and CPU is the change between readings" {
     assert s.groups[0].mem == 300
     assert s.groups[0].cpu == 750
     assert s.cpu_used == 1000
-    let xs = slices(s, .Ram, 6)
+    let xs = slices(s, .Ram, 6, 0)
     assert xs.len() == 2 && xs[1].rest && xs[1].ram == 700 && xs[1].cpu == 250
 }
 
@@ -51,18 +51,37 @@ test "rampie can't kill itself" {
 test "only the biggest get a slice" {
     let ps: Vec<ProcReading> = []
     for i in 0..10u64 { ps.push(proc(i.to_i32(), "/opt/tool$i/run$i", (i + 1) * 100, 0)) }
-    let xs = slices(snapshot(Reading {}, Reading { procs: ps }), .Ram, 4)
+    let xs = slices(snapshot(Reading {}, Reading { procs: ps }), .Ram, 4, 0)
     assert xs.len() == 4
     assert xs[0].ram == 1000 && xs[2].ram == 800
     assert xs[3].rest && total_of(xs, .Ram) == 5500
 }
 
+test "opening Other pages through every app once" {
+    let ps: Vec<ProcReading> = []
+    for i in 0..10u64 { ps.push(proc(i.to_i32(), "/opt/tool$i/run$i", (i + 1) * 100, 0)) }
+    let s = snapshot(Reading {}, Reading { procs: ps, mem_used: 6000 })
+    assert slices(s, .Ram, 5, 0)[4].more == 6
+    let seen: Vec<str> = []
+    for page in 0..3u64 {
+        let xs = slices(s, .Ram, 5, page)
+        assert xs.len() == 5 && xs[0].back == (page > 0)
+        for x in xs { if !x.rest && !x.back { assert !seen.contains(x.name); seen.push(x.name.clone()) } }
+    }
+    assert seen.len() == 10
+    // What is left belongs to no app, so there is nothing more to open.
+    let last = slices(s, .Ram, 5, 2)
+    assert last[4].rest && last[4].more == 0 && last[4].ram == 500
+    assert page_within(s, 5, 9) == 2
+    assert s.whole(.Ram) == 6000
+}
+
 test "an app that is heavy on only one of memory and CPU still gets a slice" {
     let s = Snapshot { groups: [Group { name: "big", mem: 900 }, Group { name: "mid", mem: 80, cpu: 10 }, Group { name: "busy", mem: 20, cpu: 990 }] }
-    let xs = slices(s, .Ram, 3)
+    let xs = slices(s, .Ram, 3, 0)
     assert xs[0].name == "big" && xs[1].name == "busy" && xs[2].rest
     assert xs[2].ram == 80 && xs[2].cpu == 10
-    assert slices(s, .Cpu, 3)[0].name == "busy"
+    assert slices(s, .Cpu, 3, 0)[0].name == "busy"
 }
 
 test "numbers read naturally" {

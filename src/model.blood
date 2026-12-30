@@ -45,7 +45,12 @@ pub struct Slice {
     pub name: str
     pub ram: u64 = 0
     pub cpu: u64 = 0
+    /// "Other": everything smaller than the apps on this page.
     pub rest: bool = false
+    /// How many apps "Other" can open to show.
+    pub more: u64 = 0
+    /// The row that returns to the page before. It uses nothing, so it has no slice.
+    pub back: bool = false
 }
 
 pub struct Snapshot {
@@ -137,35 +142,67 @@ pub fn Snapshot.has_any(s: Snapshot, ts: Vec<Target>) -> bool {
     false
 }
 
-/// The apps that take the biggest share of either memory or CPU, ordered by `sort`, then "Other" for
-/// everything else. "Other" includes use that macOS reports for the machine but not for any process
-/// we may read.
-pub fn slices(s: Snapshot, sort: Metric, rows: u64) -> Vec<Slice> {
-    let ram: u64 = 0
-    let cpu: u64 = 0
-    for g in s.groups { ram += g.mem; cpu += g.cpu }
-    ram = std.num.max(ram, s.mem_used)
-    cpu = std.num.max(cpu, s.cpu_used)
+/// The whole `m` pie: what macOS reports in use, or the apps' own total when that is more.
+pub fn Snapshot.whole(s: Snapshot, m: Metric) -> u64 {
+    let t: u64 = 0
+    for g in s.groups { t += g.of(m) }
+    std.num.max(t, s.used(m))
+}
+
+/// Every app that uses anything, by its share of either memory or CPU, biggest first.
+priv fn ranked(s: Snapshot) -> Vec<u64> {
+    let ram = s.whole(.Ram)
+    let cpu = s.whole(.Cpu)
     let order: Vec<(f64, u64)> = []
     for i in 0..s.groups.len() {
         let share = std.num.max(share_of(s.groups[i].mem, ram), share_of(s.groups[i].cpu, cpu))
         if share > 0.0 { order.push((share, i)) }
     }
     order.sort_by { a, b => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { s.groups[a.1].name.cmp(s.groups[b.1].name) } }
-    let keep = if rows > 1 { rows - 1 } else { 0 }
+    let out: Vec<u64> = []
+    for (_share, i) in order { out.push(i) }
+    out
+}
+
+/// How many apps come before `page`. The first page gives one row to "Other", and later ones
+/// another to "Back".
+priv fn page_start(rows: u64, page: u64) -> u64 {
+    if page == 0 || rows < 3 { 0 } else { rows - 1 + (page - 1) * (rows - 2) }
+}
+
+/// `page`, or the last one that still has apps on it.
+pub fn page_within(s: Snapshot, rows: u64, page: u64) -> u64 {
+    if rows < 3 { return 0 }
+    let n = ranked(s).len()
+    let p = page
+    while p > 0 && page_start(rows, p) >= n { p -= 1 }
+    p
+}
+
+/// One page of apps, ordered by `sort`. The first has the apps that take the biggest share of
+/// either memory or CPU, and each later page the next biggest. "Other" is everything smaller, and
+/// includes use that macOS reports for the machine but not for any process we may read.
+pub fn slices(s: Snapshot, sort: Metric, rows: u64, page: u64) -> Vec<Slice> {
+    let ram = s.whole(.Ram)
+    let cpu = s.whole(.Cpu)
+    let order = ranked(s)
+    let start = page_start(rows, page)
+    let end = if rows < 3 { std.num.max(rows, 1) - 1 } else { page_start(rows, page + 1) }
     let out: Vec<Slice> = []
-    for (_share, i) in order {
-        if out.len() >= keep { break }
-        let g = s.groups[i]
+    if start > 0 { out.push(Slice { name: "Back", back: true }) }
+    for k in 0..std.num.min(end, order.len()) {
+        let g = s.groups[order[k]]
         ram -= g.mem
         cpu -= g.cpu
-        out.push(Slice { name: g.name.clone(), ram: g.mem, cpu: g.cpu })
+        if k >= start { out.push(Slice { name: g.name.clone(), ram: g.mem, cpu: g.cpu }) }
     }
     out.sort_by { a, b =>
+        if a.back != b.back { return if a.back { .Less } else { .Greater } }
         let (x, y) = (a.of(sort), b.of(sort))
         if x > y { .Less } else if x < y { .Greater } else { a.name.cmp(b.name) }
     }
-    if ram > 0 || cpu > 0 { out.push(Slice { name: "Other", ram, cpu, rest: true }) }
+    let more = if rows >= 3 && order.len() > end { order.len() - end } else { 0 }
+    if ram > 0 || cpu > 0 { out.push(Slice { name: "Other", ram, cpu, rest: true, more }) }
     out
 }
 

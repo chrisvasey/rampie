@@ -1,8 +1,9 @@
 /// Draws a theme to a file, with made-up numbers.
 namespace rampie
 
-/// `--picture THEME OUT.png [ram|cpu] [NAME]` draws one frame with made-up numbers, for checking a
-/// theme without opening a window. `cpu` orders the list by CPU, and NAME selects an app.
+/// `--picture THEME OUT.png [ram|cpu] [NAME] [PAGE]` draws one frame with made-up numbers, for checking a
+/// theme without opening a window. `cpu` orders the list by CPU, NAME selects an app
+/// ("" for none), and PAGE opens "Other" that many times.
 pub fn picture(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, MacSys, ui.WindowHost } {
     let sh = ui.Window.open(800.0, 600.0, "Rampie", ui.tokens.Theme.Dark, .Headless {})
     if !sh.is_open() { return 2 }
@@ -13,6 +14,7 @@ pub fn picture(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, MacSys, 
     let a = App { skin: find_skin(skins, args[1]), skins: move skins, snap: sample() }
     if args.len() > 3 && args[3] == "cpu" { a.sort = .Cpu }
     if args.len() > 4 { a.selected = .Some(args[4].clone()) }
+    if args.len() > 5 { a.page = std.num.parse_u64(args[5]) ?? 0 }
     a.refresh()
     let (pw, ph) = a.size()
     sh.set_logical_size(pw.to_u32(), ph.to_u32())

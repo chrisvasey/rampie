@@ -65,7 +65,7 @@ pub fn App.words(a: App, show: str, of: str) -> str {
 /// The selected app's use and the whole pie, or the machine's use and what it has.
 priv fn App.shown(a: App, m: Metric) -> (u64, u64) {
     let .Some(s) = a.selected else { return (a.snap.used(m), a.snap.total(m)) }
-    let whole = total_of(a.slices, m)
+    let whole = a.snap.whole(m)
     if a.selected_slice() is .Some(i) { return (a.slices[i].of(m), whole) }
     let .Some(g) = a.snap.find(s) else { return (0, whole) }
     (a.snap.groups[g].of(m), whole)
@@ -137,7 +137,7 @@ priv fn draw_pie(a: App, p: Pie, n: u64, mut v: ui.View<Msg>) {
             _ => .Pass
         } }
         // Percentages, only on slices with room for one.
-        let whole = total_of(a.slices, m)
+        let whole = a.snap.whole(m)
         let face = face_for(sk, true, false)
         let font = font_of(face, p.size * s, "center")
         let h = p.size * s * 0.8
@@ -188,7 +188,7 @@ priv fn draw_list(a: App, mut v: ui.View<Msg>) {
                 _ => .Pass
             } }
             let x = pad
-            if l.dots {
+            if l.dots && !a.slices[i].back {
                 let d = l.size * s * 0.75
                 let dot = if on && !t.slices.active.is_empty() { ink(t.slices.active, "") } else { slice_ink(a, i) }
                 place(mut v, "dot", x, (h - d) * 0.5, d, d) { mut v =>
@@ -197,12 +197,19 @@ priv fn draw_list(a: App, mut v: ui.View<Msg>) {
                 }
                 x += d + pad * 0.7
             }
-            words(mut v, "name", x, 0.0, name_end - x, h, upper_if(l.upper, a.slices[i].name), left, color)
+            let name = upper_if(l.upper, if a.slices[i].back { "< Back" } else { a.slices[i].name })
+            if a.slices[i].more > 0 {
+                // Cut short, the count would be wrong, so leave it out if it doesn't fit.
+                let counted = "$name +${a.slices[i].more}"
+                if v.measure_text(counted, left) <= name_end - x { name = counted }
+            }
+            words(mut v, "name", x, 0.0, name_end - x, h, name, left, color)
+            if a.slices[i].back { return }
             for k in 0..l.columns.len() {
                 let c = l.columns[k]
                 let .Some(m) = metric_named(c.of) else { continue }
                 let value = a.slices[i].of(m)
-                let text = match c.show { "percent" => percent(value, total_of(a.slices, m)), "short" => amount_short(value, m), _ => amount(value, m) }
+                let text = match c.show { "percent" => percent(value, a.snap.whole(m)), "short" => amount_short(value, m), _ => amount(value, m) }
                 let tone = if on || c.show == "percent" { color } else { color.scale_alpha(0.7) }
                 words(mut v, "col$k", (c.right - c.w) * s, 0.0, c.w * s, h, text, right, tone)
             }

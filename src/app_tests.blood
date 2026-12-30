@@ -171,9 +171,31 @@ test "force for one app never carries over to another" {
     assert a.wants[1] is .AskToQuit(ts) && ts.len() == 4
 }
 
+test "clicking Other shows the next apps, and Back returns" {
+    let a = test_app()
+    // The fifth row is Other, holding four of the eight apps; the next page has room for three.
+    drive(mut a, [.Move { x: 300.0, y: 112.0 }, .Down { x: 300.0, y: 112.0 }, .Up { x: 300.0, y: 112.0 }])
+    assert a.page == 1 && a.selected is .None && a.slices[0].back
+    a.on(.Hover(0))
+    assert a.selected is .None
+    a.on(.Pick(1))
+    assert a.victim() is .Some(_)
+    a.on(.Pick(4))
+    assert a.page == 2
+    // Apps that quit can leave a page with nothing on it.
+    while a.snap.groups.len() > 5 { let _ = a.snap.groups.pop()? }
+    a.refresh()
+    assert a.page == 1
+    drive(mut a, [.Move { x: 300.0, y: 12.0 }, .Down { x: 300.0, y: 12.0 }, .Up { x: 300.0, y: 12.0 }])
+    assert a.page == 0 && a.slices[0].name == "Google Chrome"
+    a.on(.Pick(4))
+    a.on(.Do(.Hide))
+    assert a.page == 0
+}
+
 test "Other and macOS can't be killed" {
     let a = test_app()
-    a.on(.Pick(4))
+    a.selected = .Some("Other")
     assert a.selected == .Some("Other") && a.victim() is .None
     a.on(.Do(.Kill))
     a.snap.groups[0].killable = false

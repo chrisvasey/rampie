@@ -32,11 +32,13 @@ Move `build/Rampie.app` to Applications if you want to keep it. Rampie has no Do
 |---|---|
 | Show or hide Rampie | Press `⌥⌘M` in any app |
 | Select an app | Hover over a slice or a row; click to keep it selected |
+| See the smaller apps | Click **Other** for the next page, and **Back** to return |
 | Stop the selected app | Press **Kill** |
 | Order the list by memory or CPU | Press the RAM or CPU button |
 | Freeze the numbers | Press Pause, or ❚❚ |
 | Move Rampie | Drag its background |
 | Hide it | Press `Esc`, Hide or ✕ |
+| Minimise it to the Dock | Press — in Aluminotic, or right-click it |
 | Change the theme, keep it above other windows, minimise it or quit | Right-click it |
 
 <img src="docs/menu.png" width="204" alt="The right-click menu: Stay on Top, Theme, Minimise and Quit Rampie">
@@ -45,9 +47,10 @@ Move `build/Rampie.app` to Applications if you want to keep it. Rampie has no Do
 
 ### Reading the numbers
 
-- A percentage is a share of its pie. A slice shows one only when there is room.
+- A percentage is a share of all the memory or CPU in use. A slice shows one only when there is room.
 - The list has the apps with the biggest share of either memory or CPU.
-- "Other" is everything else, including what macOS won't let Rampie read. "macOS" is the system's own processes. Neither can be killed.
+- "Other" is everything else, including what macOS won't let Rampie read. The number after it is how many more apps it can show. When you open it, the pies show only what was in it, but the percentages keep their meaning.
+- "macOS" is the system's own processes. Neither "macOS" nor "Other" can be killed.
 - The apps' memory can add up to more than the total in use, because macOS compresses some of it.
 
 ## Settings
